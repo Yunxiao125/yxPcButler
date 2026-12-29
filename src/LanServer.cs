@@ -48,6 +48,7 @@ namespace YxPcButler
         private readonly TelemetryEngine _telemetry;
         private readonly SystemButler _butler;
         private readonly RemoteAndTransfer _remote;
+        private readonly ProtectionManager _protection;
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         private readonly object _wsLock = new object();
         private readonly List<WsClient> _wsClients = new List<WsClient>();
@@ -59,6 +60,8 @@ namespace YxPcButler
         private CancellationTokenSource _cts;
         private int _activePort;
         private CancellationTokenSource _largeScanCts;
+        private CancellationTokenSource _dupScanCts;
+        private CancellationTokenSource _defScanCts;
 
         public int Port { get { return _activePort; } }
         public bool IsRunning { get; private set; }
@@ -70,12 +73,13 @@ namespace YxPcButler
         public event Action DevicesChanged;
         public event Action WsCountChanged;
 
-        public LanServer(AppConfig cfg, TelemetryEngine telemetry, SystemButler butler, RemoteAndTransfer remote)
+        public LanServer(AppConfig cfg, TelemetryEngine telemetry, SystemButler butler, RemoteAndTransfer remote, ProtectionManager protection)
         {
             _cfg = cfg;
             _telemetry = telemetry;
             _butler = butler;
             _remote = remote;
+            _protection = protection;
             _activePort = cfg.Port;
 
             _telemetry.Updated += OnTelemetryUpdated;
@@ -442,7 +446,7 @@ namespace YxPcButler
                         {
                             { "ok", true },
                             { "app", "yxPcButler" },
-                            { "version", "1.1.0" },
+                            { "version", "1.2.0" },
                             { "hostname", Environment.MachineName },
                             { "port", Port },
                         });
@@ -492,7 +496,7 @@ namespace YxPcButler
                         { "ok", true },
                         { "token", tok },
                         { "hostname", Environment.MachineName },
-                        { "version", "1.1.0" },
+                        { "version", "1.2.0" },
                     });
                     return;
                 }
@@ -634,6 +638,118 @@ namespace YxPcButler
                 bool en = GetBool(body, "enabled", false);
                 string msg;
                 bool ok = _butler.ToggleStartupItem(id, en, out msg);
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", ok }, { "message", msg } });
+                return;
+            }
+            if (method == "GET" && path == "/api/apps")
+            {
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", true }, { "apps", _butler.GetInstalledApps() } });
+                return;
+            }
+            if (method == "POST" && path == "/api/apps/uninstall")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                string id = GetStr(body, "id", "");
+                string msg;
+                bool ok = _butler.LaunchUninstall(id, out msg);
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", ok }, { "message", msg } });
+                return;
+            }
+            if (method == "POST" && path == "/api/duplicates/scan")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                string root = GetStr(body, "root", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+                int minMB = GetInt(body, "minMB", 1);
+                if (minMB < 1) minMB = 1;
+                if (_dupScanCts != null) { try { _dupScanCts.Cancel(); } catch { } }
+                CancellationTokenSource cts = new CancellationTokenSource();
+                _dupScanCts = cts;
+                DuplicateScanResultDto res = _butler.ScanDuplicateFilesAsync(root, (long)minMB * 1024L * 1024L, cts.Token, null).Result;
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", true }, { "result", res } });
+                return;
+            }
+            if (method == "GET" && path == "/api/protection/status")
+            {
+                SendJson(stream, "200 OK", new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "smartBoostEnabled", _cfg.SmartBoostEnabled },
+                    { "popupBlockEnabled", _cfg.PopupBlockEnabled },
+                    { "blockedCount", _protection != null ? _protection.BlockedCount : 0 },
+                    { "defenderScanning", _protection != null && _protection.IsDefenderScanning },
+                    { "popupRules", _cfg.PopupRules ?? new List<string>() },
+                    { "logs", _protection != null ? _protection.GetPopupLogs() : new List<PopupLogDto>() },
+                });
+                return;
+            }
+            if (method == "POST" && path == "/api/protection/scan")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                bool full = GetBool(body, "full", false);
+                if (_defScanCts != null) { try { _defScanCts.Cancel(); } catch { } }
+                CancellationTokenSource cts = new CancellationTokenSource();
+                _defScanCts = cts;
+                DefenderScanResultDto res = _protection.RunDefenderScanAsync(full, cts.Token).Result;
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", res.Ok }, { "result", res } });
+                return;
+            }
+            if (method == "POST" && path == "/api/protection/popup/toggle")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                bool en = GetBool(body, "enabled", true);
+                _cfg.PopupBlockEnabled = en;
+                ConfigStore.Save(_cfg);
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", true }, { "popupBlockEnabled", en } });
+                return;
+            }
+            if (method == "POST" && path == "/api/protection/popup/rule")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                string rule = GetStr(body, "rule", "").Trim();
+                bool remove = GetBool(body, "remove", false);
+                lock (_cfg)
+                {
+                    if (_cfg.PopupRules == null) _cfg.PopupRules = new List<string>();
+                    if (remove) _cfg.PopupRules.RemoveAll(r => string.Equals(r, rule, StringComparison.OrdinalIgnoreCase));
+                    else if (rule.Length >= 2 && !_cfg.PopupRules.Any(r => string.Equals(r, rule, StringComparison.OrdinalIgnoreCase))) _cfg.PopupRules.Add(rule);
+                    ConfigStore.Save(_cfg);
+                }
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", true }, { "popupRules", _cfg.PopupRules } });
+                return;
+            }
+            if (method == "POST" && path == "/api/protection/action")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                string act = GetStr(body, "action", "").ToLowerInvariant();
+                string msg = "";
+                bool ok = false;
+                if (act == "taskbar_fix") ok = ProtectionManager.RestartTaskbarExplorer(out msg);
+                else if (act == "win_update") ok = ProtectionManager.OpenSystemUri("ms-settings:windowsupdate", out msg);
+                else if (act == "defender_ui") ok = ProtectionManager.OpenSystemUri("windowsdefender://", out msg);
+                else if (act == "default_apps") ok = ProtectionManager.OpenSystemUri("ms-settings:defaultapps", out msg);
+                else if (act == "popup_scan")
+                {
+                    int closed = _protection != null ? _protection.ScanAndBlockPopupsOnce() : 0;
+                    ok = true;
+                    msg = string.Format("已完成弹窗扫描，本次关闭 {0} 个广告弹窗。", closed);
+                }
+                else if (act == "smart_boost_toggle")
+                {
+                    _cfg.SmartBoostEnabled = !_cfg.SmartBoostEnabled;
+                    ConfigStore.Save(_cfg);
+                    ok = true;
+                    msg = _cfg.SmartBoostEnabled ? "已开启自动智能加速。" : "已关闭自动智能加速。";
+                }
+                else msg = "未知保护指令: " + act;
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", ok }, { "message", msg }, { "smartBoostEnabled", _cfg.SmartBoostEnabled } });
+                return;
+            }
+            if (method == "POST" && path == "/api/tools/run")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                string tool = GetStr(body, "tool", "");
+                string msg;
+                bool ok = ToolboxManager.RunBuiltinTool(tool, out msg);
                 SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", ok }, { "message", msg } });
                 return;
             }

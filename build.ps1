@@ -2,7 +2,7 @@
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-$version = "1.1.0"
+$version = "1.2.0"
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $wpf = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF"
 New-Item build\out, build\res_cache, dist -ItemType Directory -Force | Out-Null
@@ -58,6 +58,7 @@ $sources = @(
   "src\TelemetryEngine.cs",
   "src\SystemButler.cs",
   "src\RemoteAndTransfer.cs",
+  "src\ProtectionAndTools.cs",
   "src\LanServer.cs",
   "src\MainWindow.cs",
   "src\Program.cs"

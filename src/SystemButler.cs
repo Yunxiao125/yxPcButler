@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualBasic.FileIO;
@@ -106,6 +108,61 @@ namespace YxPcButler
         }
     }
 
+    public class InstalledAppDto
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string Publisher { get; set; }
+        public string Version { get; set; }
+        public string InstallDate { get; set; }
+        public long SizeBytes { get; set; }
+        public string InstallLocation { get; set; }
+        public string Scope { get; set; }
+        public string IconKey { get; set; }
+        public bool IsSelf { get; set; }
+
+        public InstalledAppDto()
+        {
+            Id = "";
+            Name = "";
+            Publisher = "";
+            Version = "";
+            InstallDate = "";
+            InstallLocation = "";
+            Scope = "";
+            IconKey = IconCache.DefaultKey;
+        }
+    }
+
+    public class DuplicateGroupDto
+    {
+        public string Hash { get; set; }
+        public long FileSizeBytes { get; set; }
+        public long WastedBytes { get; set; }
+        public List<string> Paths { get; set; }
+
+        public DuplicateGroupDto()
+        {
+            Hash = "";
+            Paths = new List<string>();
+        }
+    }
+
+    public class DuplicateScanResultDto
+    {
+        public string RootPath { get; set; }
+        public long ScannedFiles { get; set; }
+        public long TotalWastedBytes { get; set; }
+        public bool Cancelled { get; set; }
+        public List<DuplicateGroupDto> Groups { get; set; }
+
+        public DuplicateScanResultDto()
+        {
+            RootPath = "";
+            Groups = new List<DuplicateGroupDto>();
+        }
+    }
+
     public class SystemButler
     {
         private const string HkcuRunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -123,6 +180,9 @@ namespace YxPcButler
 
         private readonly object _procLock = new object();
         private Dictionary<int, Tuple<TimeSpan, long>> _prevProcCpu = new Dictionary<int, Tuple<TimeSpan, long>>();
+        private readonly object _uninstallLock = new object();
+        private readonly Dictionary<string, string> _uninstallCmdCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _selfAppIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public List<ProcessItemDto> GetProcesses()
         {
@@ -871,6 +931,422 @@ namespace YxPcButler
                 message = "删除失败: " + ex.Message;
                 return false;
             }
+        }
+
+        // ---------------- Installed Apps Uninstaller ----------------
+        private static string ComputeShortSha256(string input)
+        {
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(input ?? ""));
+                StringBuilder sb = new StringBuilder(16);
+                for (int i = 0; i < 8; i++) sb.Append(h[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        public List<InstalledAppDto> GetInstalledApps()
+        {
+            List<InstalledAppDto> list = new List<InstalledAppDto>();
+            HashSet<string> seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> nextCmds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> nextSelf = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            ReadUninstallHive(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", "系统安装", seenNames, list, nextCmds, nextSelf);
+            ReadUninstallHive(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", "系统安装(32位)", seenNames, list, nextCmds, nextSelf);
+            ReadUninstallHive(Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", "当前用户", seenNames, list, nextCmds, nextSelf);
+
+            lock (_uninstallLock)
+            {
+                _uninstallCmdCache.Clear();
+                foreach (KeyValuePair<string, string> kv in nextCmds) _uninstallCmdCache[kv.Key] = kv.Value;
+                _selfAppIds.Clear();
+                foreach (string s in nextSelf) _selfAppIds.Add(s);
+            }
+
+            list.Sort((a, b) =>
+            {
+                int c = b.SizeBytes.CompareTo(a.SizeBytes);
+                if (c != 0) return c;
+                return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            });
+            return list;
+        }
+
+        private static void ReadUninstallHive(
+            RegistryKey hive,
+            string subPath,
+            string scope,
+            HashSet<string> seenNames,
+            List<InstalledAppDto> target,
+            Dictionary<string, string> cmdCache,
+            HashSet<string> selfSet)
+        {
+            try
+            {
+                using (RegistryKey root = hive.OpenSubKey(subPath, false))
+                {
+                    if (root == null) return;
+                    string[] keys = root.GetSubKeyNames();
+                    for (int i = 0; i < keys.Length; i++)
+                    {
+                        string k = keys[i];
+                        try
+                        {
+                            using (RegistryKey sk = root.OpenSubKey(k, false))
+                            {
+                                if (sk == null) continue;
+                                object sysComp = sk.GetValue("SystemComponent");
+                                if (sysComp != null && Convert.ToInt32(sysComp) == 1) continue;
+                                string parentKey = Convert.ToString(sk.GetValue("ParentKeyName") ?? "").Trim();
+                                if (!string.IsNullOrEmpty(parentKey)) continue;
+                                string relType = Convert.ToString(sk.GetValue("ReleaseType") ?? "").Trim();
+                                if (relType.IndexOf("Update", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+
+                                string name = Convert.ToString(sk.GetValue("DisplayName") ?? "").Trim();
+                                if (string.IsNullOrEmpty(name)) continue;
+
+                                string uninst = Convert.ToString(sk.GetValue("UninstallString") ?? "").Trim();
+                                if (string.IsNullOrEmpty(uninst))
+                                    uninst = Convert.ToString(sk.GetValue("QuietUninstallString") ?? "").Trim();
+                                if (string.IsNullOrEmpty(uninst)) continue;
+
+                                string norm = name.ToLowerInvariant();
+                                if (seenNames.Contains(norm)) continue;
+                                seenNames.Add(norm);
+
+                                string id = ComputeShortSha256(scope + "|" + subPath + "|" + k);
+                                string publisher = Convert.ToString(sk.GetValue("Publisher") ?? "").Trim();
+                                string ver = Convert.ToString(sk.GetValue("DisplayVersion") ?? "").Trim();
+                                string rawDate = Convert.ToString(sk.GetValue("InstallDate") ?? "").Trim();
+                                string fmtDate = rawDate;
+                                if (rawDate.Length == 8)
+                                {
+                                    fmtDate = rawDate.Substring(0, 4) + "-" + rawDate.Substring(4, 2) + "-" + rawDate.Substring(6, 2);
+                                }
+                                long sizeBytes = 0;
+                                object est = sk.GetValue("EstimatedSize");
+                                if (est != null)
+                                {
+                                    long kb = 0;
+                                    try { kb = Convert.ToInt64(est); } catch { }
+                                    if (kb > 0) sizeBytes = kb * 1024L;
+                                }
+                                string loc = Convert.ToString(sk.GetValue("InstallLocation") ?? "").Trim().Trim('"');
+                                string iconSpec = Convert.ToString(sk.GetValue("DisplayIcon") ?? "").Trim();
+                                string iconKey = IconCache.DefaultKey;
+                                if (!string.IsNullOrEmpty(iconSpec))
+                                    iconKey = IconCache.RegisterOrGetIconKey(iconSpec);
+                                if (iconKey == IconCache.DefaultKey && uninst.IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) < 0)
+                                    iconKey = IconCache.RegisterOrGetIconKey(uninst);
+
+                                bool isSelf = name.IndexOf("yxPcButler", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                              name.IndexOf("云霄电脑管家", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                                cmdCache[id] = uninst;
+                                if (isSelf) selfSet.Add(id);
+
+                                target.Add(new InstalledAppDto
+                                {
+                                    Id = id,
+                                    Name = name,
+                                    Publisher = publisher,
+                                    Version = ver,
+                                    InstallDate = fmtDate,
+                                    SizeBytes = sizeBytes,
+                                    InstallLocation = loc,
+                                    Scope = scope,
+                                    IconKey = iconKey,
+                                    IsSelf = isSelf,
+                                });
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public bool LaunchUninstall(string id, out string message)
+        {
+            message = "";
+            if (string.IsNullOrEmpty(id))
+            {
+                message = "无效的应用标识。";
+                return false;
+            }
+            string rawCmd = null;
+            bool isSelf = false;
+            lock (_uninstallLock)
+            {
+                if (_uninstallCmdCache.Count == 0)
+                {
+                    // release lock lazily below
+                }
+                else
+                {
+                    _uninstallCmdCache.TryGetValue(id, out rawCmd);
+                    isSelf = _selfAppIds.Contains(id);
+                }
+            }
+            if (rawCmd == null)
+            {
+                GetInstalledApps();
+                lock (_uninstallLock)
+                {
+                    _uninstallCmdCache.TryGetValue(id, out rawCmd);
+                    isSelf = _selfAppIds.Contains(id);
+                }
+            }
+            if (string.IsNullOrEmpty(rawCmd))
+            {
+                message = "未找到对应的卸载条目，请刷新列表。";
+                return false;
+            }
+            if (isSelf)
+            {
+                message = "如需卸载云霄电脑管家，请使用开始菜单中的卸载程序。";
+                return false;
+            }
+
+            try
+            {
+                string fileName;
+                string arguments;
+                SplitCommandLine(rawCmd, out fileName, out arguments);
+                // Normalize MsiExec /I -> /X so it opens uninstall instead of repair
+                if (fileName.IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    arguments = System.Text.RegularExpressions.Regex.Replace(arguments, @"(?i)(^|\s)/i(\s|\{)", "$1/X$2");
+                }
+                ProcessStartInfo psi = new ProcessStartInfo(fileName, arguments) { UseShellExecute = true };
+                Process.Start(psi);
+                message = "已启动官方卸载程序，请按界面提示完成卸载。";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                message = "启动卸载程序失败: " + ex.Message;
+                return false;
+            }
+        }
+
+        private static void SplitCommandLine(string cmd, out string fileName, out string arguments)
+        {
+            string s = Environment.ExpandEnvironmentVariables((cmd ?? "").Trim());
+            fileName = s;
+            arguments = "";
+            if (s.StartsWith("\"", StringComparison.Ordinal))
+            {
+                int end = s.IndexOf('"', 1);
+                if (end > 1)
+                {
+                    fileName = s.Substring(1, end - 1);
+                    arguments = s.Substring(end + 1).Trim();
+                    return;
+                }
+            }
+            string lower = s.ToLowerInvariant();
+            int exeIdx = lower.IndexOf(".exe", StringComparison.Ordinal);
+            if (exeIdx >= 0)
+            {
+                fileName = s.Substring(0, exeIdx + 4).Trim();
+                arguments = s.Substring(exeIdx + 4).Trim();
+                return;
+            }
+            int sp = s.IndexOf(' ');
+            if (sp > 0)
+            {
+                fileName = s.Substring(0, sp).Trim();
+                arguments = s.Substring(sp + 1).Trim();
+            }
+        }
+
+        // ---------------- Duplicate File Scanner (Size -> Head/Tail -> SHA-256) ----------------
+        public Task<DuplicateScanResultDto> ScanDuplicateFilesAsync(string rootPath, long minBytes, CancellationToken ct, Action<long> onProgress)
+        {
+            if (string.IsNullOrWhiteSpace(rootPath))
+                rootPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (minBytes < 1024) minBytes = 1024L * 1024L;
+
+            return Task.Factory.StartNew<DuplicateScanResultDto>(() =>
+            {
+                DuplicateScanResultDto res = new DuplicateScanResultDto { RootPath = rootPath };
+                if (!Directory.Exists(rootPath)) return res;
+
+                Dictionary<long, List<string>> bySize = new Dictionary<long, List<string>>();
+                Stack<string> stack = new Stack<string>();
+                stack.Push(rootPath);
+                long seen = 0;
+
+                while (stack.Count > 0)
+                {
+                    if (ct.IsCancellationRequested) { res.Cancelled = true; return res; }
+                    string cur = stack.Pop();
+                    try
+                    {
+                        string lower = cur.ToLowerInvariant();
+                        if (lower.Contains(@"\$recycle.bin") || lower.Contains(@"\system volume information") || lower.Contains(@"\windows\winsxs"))
+                            continue;
+                        DirectoryInfo di = new DirectoryInfo(cur);
+                        if ((di.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+
+                        FileInfo[] files = null;
+                        try { files = di.GetFiles(); } catch { }
+                        if (files != null)
+                        {
+                            for (int i = 0; i < files.Length; i++)
+                            {
+                                seen++;
+                                if (onProgress != null && seen % 500 == 0) onProgress(seen);
+                                FileInfo fi = files[i];
+                                try
+                                {
+                                    long sz = fi.Length;
+                                    if (sz < minBytes) continue;
+                                    List<string> bucket;
+                                    if (!bySize.TryGetValue(sz, out bucket))
+                                    {
+                                        bucket = new List<string>();
+                                        bySize[sz] = bucket;
+                                    }
+                                    bucket.Add(fi.FullName);
+                                }
+                                catch { }
+                            }
+                        }
+
+                        DirectoryInfo[] subs = null;
+                        try { subs = di.GetDirectories(); } catch { }
+                        if (subs != null)
+                        {
+                            for (int i = 0; i < subs.Length; i++)
+                            {
+                                try
+                                {
+                                    if ((subs[i].Attributes & FileAttributes.ReparsePoint) == 0)
+                                        stack.Push(subs[i].FullName);
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                res.ScannedFiles = seen;
+
+                // Stage 2: head/tail 8KB quick fingerprint on size collisions
+                Dictionary<string, List<string>> byQuick = new Dictionary<string, List<string>>();
+                foreach (KeyValuePair<long, List<string>> kv in bySize)
+                {
+                    if (kv.Value.Count < 2) continue;
+                    if (ct.IsCancellationRequested) { res.Cancelled = true; return res; }
+                    for (int i = 0; i < kv.Value.Count; i++)
+                    {
+                        string fp = kv.Value[i];
+                        string qh = ComputeQuickHash(fp, kv.Key);
+                        if (qh == null) continue;
+                        string k = kv.Key + "|" + qh;
+                        List<string> qb;
+                        if (!byQuick.TryGetValue(k, out qb))
+                        {
+                            qb = new List<string>();
+                            byQuick[k] = qb;
+                        }
+                        qb.Add(fp);
+                    }
+                }
+
+                // Stage 3: full SHA-256 verification
+                Dictionary<string, List<string>> byFull = new Dictionary<string, List<string>>();
+                Dictionary<string, long> fullSizes = new Dictionary<string, long>();
+                foreach (KeyValuePair<string, List<string>> kv in byQuick)
+                {
+                    if (kv.Value.Count < 2) continue;
+                    if (ct.IsCancellationRequested) { res.Cancelled = true; return res; }
+                    long sz = long.Parse(kv.Key.Substring(0, kv.Key.IndexOf('|')));
+                    for (int i = 0; i < kv.Value.Count; i++)
+                    {
+                        string fp = kv.Value[i];
+                        string fh = ComputeFullSha256(fp);
+                        if (fh == null) continue;
+                        List<string> fb;
+                        if (!byFull.TryGetValue(fh, out fb))
+                        {
+                            fb = new List<string>();
+                            byFull[fh] = fb;
+                            fullSizes[fh] = sz;
+                        }
+                        fb.Add(fp);
+                    }
+                }
+
+                long totalWasted = 0;
+                foreach (KeyValuePair<string, List<string>> kv in byFull)
+                {
+                    if (kv.Value.Count < 2) continue;
+                    long sz = fullSizes[kv.Key];
+                    long wasted = sz * (kv.Value.Count - 1);
+                    totalWasted += wasted;
+                    res.Groups.Add(new DuplicateGroupDto
+                    {
+                        Hash = kv.Key.Substring(0, 12),
+                        FileSizeBytes = sz,
+                        WastedBytes = wasted,
+                        Paths = kv.Value,
+                    });
+                }
+                res.Groups.Sort((a, b) => b.WastedBytes.CompareTo(a.WastedBytes));
+                if (res.Groups.Count > 80) res.Groups.RemoveRange(80, res.Groups.Count - 80);
+                res.TotalWastedBytes = totalWasted;
+                return res;
+            });
+        }
+
+        private static string ComputeQuickHash(string path, long size)
+        {
+            try
+            {
+                using (FileStream fs = File.OpenRead(path))
+                using (SHA256 sha = SHA256.Create())
+                {
+                    int chunk = 8192;
+                    byte[] head = new byte[Math.Min(chunk, (int)Math.Min(size, chunk))];
+                    int nr = fs.Read(head, 0, head.Length);
+                    sha.TransformBlock(head, 0, nr, null, 0);
+                    if (size > chunk * 2)
+                    {
+                        fs.Seek(size - chunk, SeekOrigin.Begin);
+                        byte[] tail = new byte[chunk];
+                        int tr = fs.Read(tail, 0, tail.Length);
+                        sha.TransformFinalBlock(tail, 0, tr);
+                    }
+                    else
+                    {
+                        sha.TransformFinalBlock(new byte[0], 0, 0);
+                    }
+                    return BitConverter.ToString(sha.Hash).Replace("-", "").Substring(0, 16);
+                }
+            }
+            catch { return null; }
+        }
+
+        private static string ComputeFullSha256(string path)
+        {
+            try
+            {
+                using (FileStream fs = File.OpenRead(path))
+                using (SHA256 sha = SHA256.Create())
+                {
+                    byte[] hash = sha.ComputeHash(fs);
+                    StringBuilder sb = new StringBuilder(64);
+                    for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
+                    return sb.ToString();
+                }
+            }
+            catch { return null; }
         }
     }
 }

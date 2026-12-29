@@ -117,7 +117,9 @@ namespace YxPcButler
         public const byte VK_MENU = 0x12;
         public const byte VK_LWIN = 0x5B;
         public const byte VK_D = 0x44;
+        public const byte VK_G = 0x47;
         public const byte VK_VOLUME_MUTE = 0xAD;
+        public const uint WM_CLOSE = 0x0010;
         public const byte VK_VOLUME_DOWN = 0xAE;
         public const byte VK_VOLUME_UP = 0xAF;
         public const byte VK_MEDIA_NEXT_TRACK = 0xB0;
@@ -161,6 +163,12 @@ namespace YxPcButler
 
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
         [DllImport("user32.dll")]
         public static extern bool GetCursorPos(out POINT lpPoint);
@@ -206,38 +214,64 @@ namespace YxPcButler
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
-        public static Dictionary<int, string> GetVisibleWindowTitlesByPid()
+        public class VisibleWindowInfo
         {
-            Dictionary<int, string> map = new Dictionary<int, string>();
+            public IntPtr Hwnd;
+            public int Pid;
+            public string Title;
+            public string ClassName;
+        }
+
+        public static List<VisibleWindowInfo> EnumVisibleWindows()
+        {
+            List<VisibleWindowInfo> list = new List<VisibleWindowInfo>();
             try
             {
-                StringBuilder sb = new StringBuilder(256);
+                StringBuilder sbTitle = new StringBuilder(256);
+                StringBuilder sbClass = new StringBuilder(128);
                 EnumWindows((hWnd, lParam) =>
                 {
                     try
                     {
                         if (!IsWindowVisible(hWnd)) return true;
-                        int len = GetWindowTextLength(hWnd);
-                        if (len <= 0) return true;
                         uint upid;
                         GetWindowThreadProcessId(hWnd, out upid);
                         int pid = (int)upid;
-                        if (pid <= 4 || map.ContainsKey(pid)) return true;
-                        sb.Length = 0;
-                        int copied = GetWindowText(hWnd, sb, sb.Capacity);
-                        if (copied > 0)
+                        if (pid <= 4) return true;
+                        sbTitle.Length = 0;
+                        int tLen = GetWindowTextLength(hWnd);
+                        if (tLen > 0) GetWindowText(hWnd, sbTitle, sbTitle.Capacity);
+                        sbClass.Length = 0;
+                        GetClassName(hWnd, sbClass, sbClass.Capacity);
+                        list.Add(new VisibleWindowInfo
                         {
-                            string t = sb.ToString().Trim();
-                            if (!string.IsNullOrEmpty(t) &&
-                                !string.Equals(t, "Program Manager", StringComparison.OrdinalIgnoreCase))
-                            {
-                                map[pid] = t;
-                            }
-                        }
+                            Hwnd = hWnd,
+                            Pid = pid,
+                            Title = sbTitle.ToString().Trim(),
+                            ClassName = sbClass.ToString().Trim(),
+                        });
                     }
                     catch { }
                     return true;
                 }, IntPtr.Zero);
+            }
+            catch { }
+            return list;
+        }
+
+        public static Dictionary<int, string> GetVisibleWindowTitlesByPid()
+        {
+            Dictionary<int, string> map = new Dictionary<int, string>();
+            try
+            {
+                List<VisibleWindowInfo> wins = EnumVisibleWindows();
+                for (int i = 0; i < wins.Count; i++)
+                {
+                    VisibleWindowInfo w = wins[i];
+                    if (string.IsNullOrEmpty(w.Title) || map.ContainsKey(w.Pid)) continue;
+                    if (string.Equals(w.Title, "Program Manager", StringComparison.OrdinalIgnoreCase)) continue;
+                    map[w.Pid] = w.Title;
+                }
             }
             catch { }
             return map;
@@ -609,6 +643,15 @@ namespace YxPcButler
         {
             if (string.IsNullOrWhiteSpace(rawCommand)) return "";
             string s = Environment.ExpandEnvironmentVariables(rawCommand.Trim());
+            // Strip trailing ",0" / ",-101" icon index from Registry DisplayIcon values
+            int commaIdx = s.LastIndexOf(',');
+            if (commaIdx > 2 && commaIdx > s.LastIndexOf('\\'))
+            {
+                string after = s.Substring(commaIdx + 1).Trim().Trim('"');
+                int dummyIdx;
+                if (int.TryParse(after, out dummyIdx))
+                    s = s.Substring(0, commaIdx).Trim();
+            }
             if (s.StartsWith("\"", StringComparison.Ordinal))
             {
                 int end = s.IndexOf('"', 1);

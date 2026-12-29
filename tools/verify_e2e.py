@@ -130,8 +130,8 @@ def main():
     # Ping
     c, b, _ = http_req(base + "/api/ping")
     pj = json.loads(b)
-    assert c == 200 and pj["ok"] is True and pj["version"] == "1.1.0", f"Bad ping: {pj}"
-    print("[OK] /api/ping v1.1.0 OK")
+    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.0", f"Bad ping: {pj}"
+    print("[OK] /api/ping v1.2.0 OK")
 
     # Auth enforcement
     c, _, _ = http_req(base + "/api/telemetry")
@@ -159,7 +159,7 @@ def main():
     assert c == 200 and json.loads(b)["ok"] is True
     print(f"[OK] Memory optimize: freed={json.loads(b)['freedText']}")
 
-    # Module 2: Processes & Startup + Real App Icon PNG endpoint
+    # Module 2: Processes & Startup + Installed Apps Uninstaller + Real App Icon PNG endpoint
     c, b, _ = http_req(base + "/api/processes", headers=auth_hdr)
     procs = json.loads(b)["processes"]
     assert c == 200 and len(procs) > 10
@@ -172,7 +172,42 @@ def main():
     c, b, _ = http_req(base + "/api/startup", headers=auth_hdr)
     st_items = json.loads(b)["items"]
     assert c == 200 and isinstance(st_items, list)
-    print(f"[OK] Processes ({len(procs)}), real icon PNG ({sample_key}, {len(ico_bytes)}B), protected PID blocked, Startup items ({len(st_items)})")
+    c, b, _ = http_req(base + "/api/apps", headers=auth_hdr)
+    apps = json.loads(b)["apps"]
+    assert c == 200 and len(apps) > 0, "Installed apps list should not be empty!"
+    c, b, _ = http_req(base + "/api/apps/uninstall", "POST", json.dumps({"id": "nonexistent_id_e2e"}).encode(),
+                       dict(auth_hdr, **{"Content-Type": "application/json"}))
+    assert c == 200 and json.loads(b)["ok"] is False, "Invalid uninstall id should be safely rejected!"
+    print(f"[OK] Processes ({len(procs)}), real icon PNG ({sample_key}, {len(ico_bytes)}B), Startup ({len(st_items)}), Installed Apps ({len(apps)})")
+
+    # Module 2.5: Protection status + Toolbox DNS flush + Duplicate file scanner
+    c, b, _ = http_req(base + "/api/protection/status", headers=auth_hdr)
+    ps = json.loads(b)
+    assert c == 200 and ps["ok"] is True and "popupBlockEnabled" in ps
+    c, b, _ = http_req(base + "/api/tools/run", "POST", json.dumps({"tool": "dns_flush"}).encode(),
+                       dict(auth_hdr, **{"Content-Type": "application/json"}))
+    assert c == 200 and json.loads(b)["ok"] is True, f"dns_flush failed: {b}"
+    import tempfile, shutil
+    tmp_dup = tempfile.mkdtemp(prefix="yxdup_")
+    try:
+        blob = os.urandom(64 * 1024)
+        open(os.path.join(tmp_dup, "a.bin"), "wb").write(blob)
+        open(os.path.join(tmp_dup, "b.bin"), "wb").write(blob)
+        c, b, _ = http_req(base + "/api/duplicates/scan", "POST",
+                           json.dumps({"root": tmp_dup, "minMB": 0}).encode(),
+                           dict(auth_hdr, **{"Content-Type": "application/json"}))
+        # minMB clamped to 1 inside server, so let's make 1.1 MB copies to assert hit
+        blob2 = os.urandom(1200 * 1024)
+        open(os.path.join(tmp_dup, "c1.bin"), "wb").write(blob2)
+        open(os.path.join(tmp_dup, "c2.bin"), "wb").write(blob2)
+        c, b, _ = http_req(base + "/api/duplicates/scan", "POST",
+                           json.dumps({"root": tmp_dup, "minMB": 1}).encode(),
+                           dict(auth_hdr, **{"Content-Type": "application/json"}))
+        dup_res = json.loads(b)["result"]
+        assert c == 200 and len(dup_res["Groups"]) == 1 and len(dup_res["Groups"][0]["Paths"]) == 2
+    finally:
+        shutil.rmtree(tmp_dup, ignore_errors=True)
+    print("[OK] Protection status, Toolbox dns_flush & SHA-256 duplicate detection passed")
 
     # Module 3: Junk & Large Files
     c, b, _ = http_req(base + "/api/junk/scan", "POST", b"{}", auth_hdr)

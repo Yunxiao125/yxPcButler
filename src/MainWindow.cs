@@ -21,14 +21,22 @@ namespace YxPcButler
 {
     public class MainWindow : Window
     {
-        public const string AppVersion = "1.1.0";
+        public const string AppVersion = "1.2.0";
+        private const double NormalWidth = 439.0;
+        private const double NormalHeight = 604.0;
 
         private readonly AppConfig _cfg;
         private readonly TelemetryEngine _telemetry;
         private readonly SystemButler _butler;
         private readonly RemoteAndTransfer _remote;
+        private readonly ProtectionManager _protection;
         private readonly LanServer _server;
         private readonly Forms.NotifyIcon _tray;
+        private FloatingWidgetWindow _widget;
+
+        private bool _isMaximized;
+        private Rect _restoreBounds;
+        private Button _maxBtn;
 
         private class NavRailItem
         {
@@ -57,21 +65,23 @@ namespace YxPcButler
         private readonly DispatcherTimer _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.0) };
         private Button _restoreTrayBtn;
 
-        // Page 1 (Default): 进程与自启 (proc)
-        private readonly RingGaugeControl _pRamRing = new RingGaugeControl(58, 6, 13.5);
-        private readonly RingGaugeControl _pCpuRing = new RingGaugeControl(58, 6, 13.5);
-        private readonly RingGaugeControl _pDiskRing = new RingGaugeControl(58, 6, 13.5);
-        private readonly VerticalCapsuleGauge _pRamCap = new VerticalCapsuleGauge("内存占用", 34, 15.5);
-        private readonly VerticalCapsuleGauge _pTempCap = new VerticalCapsuleGauge("临时文件", 34, 15.5);
+        // Page 1 (Default): 进程 / 自启 / 卸载 (proc)
+        private readonly RingGaugeControl _pRamRing = new RingGaugeControl(54, 5.2, 12.5);
+        private readonly RingGaugeControl _pCpuRing = new RingGaugeControl(54, 5.2, 12.5);
+        private readonly RingGaugeControl _pDiskRing = new RingGaugeControl(54, 5.2, 12.5);
+        private readonly VerticalCapsuleGauge _pRamCap = new VerticalCapsuleGauge("内存", 28, 13.5);
+        private readonly VerticalCapsuleGauge _pTempCap = new VerticalCapsuleGauge("临时文件", 28, 13.5);
         private Button _pBoostBtn;
         private Button _segProcBtn;
         private Button _segStartBtn;
+        private Button _segAppsBtn;
         private Button _filterAllBtn;
         private Button _filterAppsBtn;
         private bool _onlyAppsFilter;
         private string _procSubMode = "proc";
         private Grid _procSubPanel;
         private Grid _startSubPanel;
+        private Grid _appsSubPanel;
         private readonly TextBox _procSearchBox = new TextBox();
         private readonly ComboBox _procSortBox = new ComboBox();
         private readonly StackPanel _procListPanel = new StackPanel();
@@ -81,14 +91,22 @@ namespace YxPcButler
         private List<ProcessItemDto> _procCache = new List<ProcessItemDto>();
         private readonly TextBlock _procCountHint = new TextBlock();
 
+        private readonly TextBox _appSearchBox = new TextBox();
+        private readonly ComboBox _appSortBox = new ComboBox();
+        private readonly StackPanel _appsListPanel = new StackPanel();
+        private readonly TextBlock _appsStatText = new TextBlock();
+        private List<InstalledAppDto> _appsCache = new List<InstalledAppDto>();
+        private bool _appsLoadedOnce;
+
         // Page 2: 加速与体检 (home)
         private readonly RingGaugeControl _scoreRing = new RingGaugeControl(72, 7.5, 20);
-        private readonly VerticalCapsuleGauge _hRamCap = new VerticalCapsuleGauge("内存占用", 34, 15.5);
-        private readonly VerticalCapsuleGauge _hTempCap = new VerticalCapsuleGauge("临时文件", 34, 15.5);
+        private readonly VerticalCapsuleGauge _hRamCap = new VerticalCapsuleGauge("内存占用", 32, 15);
+        private readonly VerticalCapsuleGauge _hTempCap = new VerticalCapsuleGauge("临时文件", 32, 15);
         private readonly TextBlock _uptimeText = new TextBlock();
+        private readonly CheckBox _smartBoostCheck = new CheckBox();
         private readonly StackPanel _issuesPanel = new StackPanel();
-        private readonly RingGaugeControl _hCpuRing = new RingGaugeControl(54, 5.5, 12.5);
-        private readonly RingGaugeControl _hMemRing = new RingGaugeControl(54, 5.5, 12.5);
+        private readonly RingGaugeControl _hCpuRing = new RingGaugeControl(52, 5.5, 12);
+        private readonly RingGaugeControl _hMemRing = new RingGaugeControl(52, 5.5, 12);
         private readonly Polyline _cpuLine = new Polyline();
         private readonly Polygon _cpuArea = new Polygon();
         private readonly Polyline _ramLine = new Polyline();
@@ -102,11 +120,32 @@ namespace YxPcButler
         private Run _cardDiskNumRun;
         private Run _cardAppsNumRun;
         private Run _cardStartNumRun;
+        private Run _cardInstalledNumRun;
+        private Run _cardPopupNumRun;
         private Button _btnHealthScan;
         private Button _btnHealthOpt;
 
-        // Page 3: 存储 / 垃圾与大文件 (clean)
-        private readonly RingGaugeControl _junkRing = new RingGaugeControl(62, 6, 12.5);
+        // Page 3: 系统保护 (protect)
+        private readonly TextBlock _defStatusText = new TextBlock();
+        private Button _btnDefQuick;
+        private Button _btnDefFull;
+        private Button _btnDefCancel;
+        private CancellationTokenSource _defCts;
+        private readonly CheckBox _popupToggleCheck = new CheckBox();
+        private readonly TextBlock _popupStatText = new TextBlock();
+        private readonly TextBox _popupRuleBox = new TextBox();
+        private readonly StackPanel _popupRulesPanel = new StackPanel();
+        private readonly StackPanel _popupLogPanel = new StackPanel();
+
+        // Page 4: 存储 (clean: 深度清理 / 大文件 / 重复文件)
+        private string _cleanSubMode = "junk";
+        private Button _segJunkBtn;
+        private Button _segLargeBtn;
+        private Button _segDupBtn;
+        private Grid _junkSubPanel;
+        private Grid _largeSubPanel;
+        private Grid _dupSubPanel;
+        private readonly RingGaugeControl _junkRing = new RingGaugeControl(58, 5.8, 12);
         private readonly StackPanel _junkListPanel = new StackPanel();
         private readonly Dictionary<string, CheckBox> _junkChecks = new Dictionary<string, CheckBox>();
         private readonly TextBlock _junkSummaryText = new TextBlock();
@@ -120,7 +159,26 @@ namespace YxPcButler
         private Button _btnLargeCancel;
         private CancellationTokenSource _largeCts;
 
-        // Page 4: 手机扫码互联 (connect)
+        private readonly ComboBox _dupDriveBox = new ComboBox();
+        private readonly ComboBox _dupMinBox = new ComboBox();
+        private readonly TextBlock _dupStatText = new TextBlock();
+        private readonly StackPanel _dupListPanel = new StackPanel();
+        private Button _btnDupScan;
+        private Button _btnDupCancel;
+        private CancellationTokenSource _dupCts;
+
+        // Page 5: 工具箱 (tools)
+        private readonly CheckBox _widgetToggleCheck = new CheckBox();
+        private readonly TextBox _scNameBox = new TextBox();
+        private readonly TextBox _scTargetBox = new TextBox();
+        private readonly StackPanel _customShortcutsPanel = new StackPanel();
+
+        // Page 6: 互联与快传 (connect: 扫码配对 / 快传剪贴)
+        private string _connectSubMode = "qr";
+        private Button _segQrBtn;
+        private Button _segFilesBtn;
+        private UIElement _qrSubPanel;
+        private UIElement _filesSubPanel;
         private readonly Image _qrImg = new Image();
         private readonly ComboBox _ipCombo = new ComboBox();
         private readonly TextBlock _urlText = new TextBlock();
@@ -129,34 +187,34 @@ namespace YxPcButler
         private readonly StackPanel _devicesPanel = new StackPanel();
         private readonly StackPanel _activityPanel = new StackPanel();
         private readonly List<string> _activityLog = new List<string>();
-
-        // Page 5: 快传与剪贴板 (files)
         private readonly StackPanel _transferListPanel = new StackPanel();
         private readonly TextBlock _transferDirText = new TextBlock();
         private readonly TextBox _clipBox = new TextBox();
         private readonly StackPanel _clipHistPanel = new StackPanel();
 
-        // Page 6: 外观与设置 (settings)
+        // Page 7: 外观与设置 (settings)
         private readonly List<Button> _themeBtns = new List<Button>();
         private readonly List<Button> _fontBtns = new List<Button>();
         private readonly List<Button> _colorBtns = new List<Button>();
         private readonly Border _colorSwatch = new Border();
         private readonly TextBlock _colorStatText = new TextBlock();
+        private readonly CheckBox _settingsWidgetCheck = new CheckBox();
 
         private ControlTemplate _cardBtnTpl;
         private ControlTemplate _darkComboTpl;
 
-        public MainWindow(AppConfig cfg, TelemetryEngine telemetry, SystemButler butler, RemoteAndTransfer remote, LanServer server)
+        public MainWindow(AppConfig cfg, TelemetryEngine telemetry, SystemButler butler, RemoteAndTransfer remote, ProtectionManager protection, LanServer server)
         {
             _cfg = cfg;
             _telemetry = telemetry;
             _butler = butler;
             _remote = remote;
+            _protection = protection;
             _server = server;
 
             Title = "云霄电脑管家 yxPcButler v" + AppVersion;
-            Width = 424;
-            Height = 710;
+            Width = NormalWidth;
+            Height = NormalHeight;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.Manual;
@@ -181,12 +239,19 @@ namespace YxPcButler
             RefreshDevicesList();
             RefreshTransferList();
             RefreshClipboardHistory();
+            RefreshPopupRulesAndLogs();
+            RefreshCustomShortcuts();
             SyncAppearanceButtons();
-            SwitchPage("proc"); // 进程与自启 placed FIRST & active on startup!
+            SwitchPage("proc");
             _scoreRing.SetValue(0, "--", "待体检", true);
 
             _toastTimer.Tick += (s, e) => { _toastTimer.Stop(); _toast.Text = ""; };
             _telemetry.Updated += OnTelemetryUpdated;
+            _telemetry.SmartBoostTriggered += (ram, junk) => Dispatcher.BeginInvoke(new Action(() =>
+            {
+                ShowToast(string.Format("智能加速已释放内存 {0}" + (junk > 0 ? ("，清理 " + FormatUtil.Bytes(junk)) : ""), FormatUtil.Bytes(ram)));
+            }));
+            _protection.PopupBlocked += (log) => Dispatcher.BeginInvoke(new Action(RefreshPopupRulesAndLogs));
             _server.DevicesChanged += () => Dispatcher.BeginInvoke(new Action(RefreshDevicesList));
             _server.WsCountChanged += () => Dispatcher.BeginInvoke(new Action(UpdateWsCountText));
             _remote.ActivityLogged += OnActivityLogged;
@@ -195,7 +260,11 @@ namespace YxPcButler
 
             EnsureDesktopShortcutOnUpdate();
 
-            SourceInitialized += (s, e) => PositionAtBottomRight(0);
+            SourceInitialized += (s, e) => { if (!_isMaximized) PositionAtBottomRight(0); };
+            SizeChanged += (s, e) =>
+            {
+                Dispatcher.BeginInvoke(new Action(() => ApplyTelemetryToUi(_telemetry.Latest)), DispatcherPriority.Loaded);
+            };
             Closing += (s, e) =>
             {
                 if (!_isQuitting)
@@ -216,10 +285,40 @@ namespace YxPcButler
             };
             Loaded += (s, e) =>
             {
-                PositionAtBottomRight(0);
+                if (!_isMaximized) PositionAtBottomRight(0);
                 ApplyTelemetryToUi(_telemetry.Latest);
                 PopulateDrivesCombo();
             };
+        }
+
+        public void AttachWidget(FloatingWidgetWindow widget)
+        {
+            _widget = widget;
+            if (_widget != null)
+            {
+                _widget.ApplyPalette(ThemeManager.GetPalette(_cfg.Theme));
+                _widget.HideRequested += () => SetFloatingWidgetVisible(false);
+            }
+        }
+
+        public void SetFloatingWidgetVisible(bool show)
+        {
+            _cfg.ShowFloatingWidget = show;
+            ConfigStore.Save(_cfg);
+            _syncingUi = true;
+            try
+            {
+                if (_widgetToggleCheck != null) _widgetToggleCheck.IsChecked = show;
+                if (_settingsWidgetCheck != null) _settingsWidgetCheck.IsChecked = show;
+            }
+            finally { _syncingUi = false; }
+
+            if (_widget != null)
+            {
+                if (show) { _widget.Show(); _widget.UpdateMetrics(_telemetry.Latest.RamPercent); }
+                else _widget.Hide();
+            }
+            ShowToast(show ? "已开启桌面加速悬浮球。" : "已隐藏桌面悬浮球，可在顶部或工具箱重新打开。");
         }
 
         private void PositionAtBottomRight(double yOffset)
@@ -235,6 +334,7 @@ namespace YxPcButler
 
         private void SnapIfNearEdge()
         {
+            if (_isMaximized) return;
             try
             {
                 Rect wa = SystemParameters.WorkArea;
@@ -246,16 +346,40 @@ namespace YxPcButler
             catch { }
         }
 
+        private void ToggleMaximize()
+        {
+            Rect wa = SystemParameters.WorkArea;
+            if (!_isMaximized)
+            {
+                _restoreBounds = new Rect(Left, Top, Width, Height);
+                Left = wa.Left;
+                Top = wa.Top;
+                Width = wa.Width;
+                Height = wa.Height;
+                _isMaximized = true;
+                if (_maxBtn != null) { _maxBtn.Content = "❐"; _maxBtn.ToolTip = "还原窗口"; }
+            }
+            else
+            {
+                Width = NormalWidth;
+                Height = NormalHeight;
+                Left = _restoreBounds.Width > 100 ? _restoreBounds.Left : Math.Max(wa.Left, wa.Right - NormalWidth);
+                Top = _restoreBounds.Height > 100 ? _restoreBounds.Top : Math.Max(wa.Top, wa.Bottom - NormalHeight);
+                _isMaximized = false;
+                if (_maxBtn != null) { _maxBtn.Content = "□"; _maxBtn.ToolTip = "放大窗口"; }
+            }
+        }
+
         public void ShowPanel()
         {
             if (_restoreTrayBtn != null)
                 _restoreTrayBtn.Visibility = _cfg.TrayHidden ? Visibility.Visible : Visibility.Collapsed;
             bool wasHidden = !IsVisible;
-            if (wasHidden) PositionAtBottomRight(12);
+            if (wasHidden && !_isMaximized) PositionAtBottomRight(12);
             Show();
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Activate();
-            if (wasHidden)
+            if (wasHidden && !_isMaximized)
             {
                 int step = 0;
                 DispatcherTimer anim = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
@@ -271,15 +395,22 @@ namespace YxPcButler
             }
         }
 
-        public void SwitchToPageExternal(string key)
+        public void SwitchToPageExternal(string key, string subKey)
         {
             if (!string.IsNullOrEmpty(key) && _pages.ContainsKey(key)) SwitchPage(key);
+            if (!string.IsNullOrEmpty(subKey))
+            {
+                if (key == "proc") SwitchProcSub(subKey);
+                else if (key == "clean") SwitchCleanSub(subKey);
+                else if (key == "connect") SwitchConnectSub(subKey);
+            }
         }
 
         public void ShowPairingPage()
         {
             ShowPanel();
             SwitchPage("connect");
+            SwitchConnectSub("qr");
         }
 
         private void ShowToast(string msg)
@@ -292,16 +423,15 @@ namespace YxPcButler
         // ---------------- UI Construction ----------------
         private void BuildUi()
         {
-            // Outer crisp 1px framed border for borderless flush docking
             Border outerFrame = new Border { BorderThickness = new Thickness(1) };
             outerFrame.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
             outerFrame.SetResourceReference(Border.BackgroundProperty, "BgBaseBrush");
 
             Grid shell = new Grid();
-            shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(34) }); // Custom sleek titlebar
+            shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(34) });
             shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            // ---- Top Custom Title Bar ----
+            // ---- Custom Titlebar ----
             Border titleBar = new Border
             {
                 BorderThickness = new Thickness(0, 0, 0, 1),
@@ -312,23 +442,52 @@ namespace YxPcButler
             titleBar.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
             titleBar.MouseLeftButtonDown += (s, e) =>
             {
+                if (e.ClickCount == 2) { ToggleMaximize(); return; }
                 if (e.ButtonState == MouseButtonState.Pressed)
                 {
+                    if (_isMaximized)
+                    {
+                        Point cur = PointToScreen(e.GetPosition(this));
+                        _isMaximized = false;
+                        Width = NormalWidth;
+                        Height = NormalHeight;
+                        Left = cur.X - NormalWidth / 2.0;
+                        Top = Math.Max(SystemParameters.WorkArea.Top, cur.Y - 16);
+                        if (_maxBtn != null) { _maxBtn.Content = "□"; _maxBtn.ToolTip = "放大窗口"; }
+                    }
                     try { DragMove(); SnapIfNearEdge(); } catch { }
                 }
             };
 
             DockPanel tbDock = new DockPanel();
             StackPanel winBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            Button snapBtn = MakeMiniCaptionBtn("贴边", 40, (s, e) => { PositionAtBottomRight(0); ShowToast("已贴合屏幕右下角边缘"); });
-            snapBtn.FontSize = 11;
-            snapBtn.ToolTip = "吸附到右下角边缘";
-            Button minBtn = MakeMiniCaptionBtn("─", 28, (s, e) => WindowState = WindowState.Minimized);
+            Button ballBtn = MakeMiniCaptionBtn("悬浮球", 44, (s, e) => SetFloatingWidgetVisible(!_cfg.ShowFloatingWidget));
+            ballBtn.FontSize = 10.5;
+            ballBtn.ToolTip = "显示 / 隐藏桌面加速悬浮球";
+            Button snapBtn = MakeMiniCaptionBtn("贴边", 36, (s, e) =>
+            {
+                if (_isMaximized)
+                {
+                    _isMaximized = false;
+                    Width = NormalWidth;
+                    Height = NormalHeight;
+                    if (_maxBtn != null) { _maxBtn.Content = "□"; _maxBtn.ToolTip = "放大窗口"; }
+                }
+                PositionAtBottomRight(0);
+                ShowToast("已贴合右下角边缘");
+            });
+            snapBtn.FontSize = 10.5;
+            Button minBtn = MakeMiniCaptionBtn("─", 26, (s, e) => WindowState = WindowState.Minimized);
             minBtn.ToolTip = "最小化";
-            Button closeBtn = MakeMiniCaptionBtn("✕", 28, (s, e) => { Hide(); Win32.TrimSelfMemory(); });
+            _maxBtn = MakeMiniCaptionBtn("□", 26, (s, e) => ToggleMaximize());
+            _maxBtn.ToolTip = "放大窗口";
+            Button closeBtn = MakeMiniCaptionBtn("✕", 26, (s, e) => { Hide(); Win32.TrimSelfMemory(); });
             closeBtn.ToolTip = "收起到系统托盘";
+
+            winBtns.Children.Add(ballBtn);
             winBtns.Children.Add(snapBtn);
             winBtns.Children.Add(minBtn);
+            winBtns.Children.Add(_maxBtn);
             winBtns.Children.Add(closeBtn);
             DockPanel.SetDock(winBtns, Dock.Right);
             tbDock.Children.Add(winBtns);
@@ -342,8 +501,8 @@ namespace YxPcButler
             TextBlock appName = new TextBlock { Text = "云霄电脑管家", FontSize = 13.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
             appName.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
             titleLeft.Children.Add(appName);
-            _titlePortTag.Text = " · :" + _server.Port;
-            _titlePortTag.FontSize = 10.5;
+            _titlePortTag.Text = " v" + AppVersion;
+            _titlePortTag.FontSize = 10;
             _titlePortTag.VerticalAlignment = VerticalAlignment.Center;
             _titlePortTag.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
             titleLeft.Children.Add(_titlePortTag);
@@ -352,7 +511,7 @@ namespace YxPcButler
             Grid.SetRow(titleBar, 0);
             shell.Children.Add(titleBar);
 
-            // ---- Main Body: 64px Left Icon Rail + 360px Content ----
+            // ---- Main Body: 64px Left Icon Rail + Star Content ----
             Grid body = new Grid();
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -360,7 +519,7 @@ namespace YxPcButler
             Border sidebar = new Border
             {
                 BorderThickness = new Thickness(0, 0, 1, 0),
-                Padding = new Thickness(3, 10, 3, 8),
+                Padding = new Thickness(3, 8, 3, 6),
             };
             sidebar.SetResourceReference(Border.BackgroundProperty, "BgBarBrush");
             sidebar.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
@@ -371,11 +530,10 @@ namespace YxPcButler
             sideGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            _brandImg.Width = 36;
-            _brandImg.Height = 36;
-            _brandImg.Margin = new Thickness(0, 0, 0, 10);
+            _brandImg.Width = 34;
+            _brandImg.Height = 34;
+            _brandImg.Margin = new Thickness(0, 0, 0, 8);
             _brandImg.HorizontalAlignment = HorizontalAlignment.Center;
-            _brandImg.ToolTip = "云霄电脑管家 v" + AppVersion;
             RenderOptions.SetBitmapScalingMode(_brandImg, BitmapScalingMode.HighQuality);
             Grid.SetRow(_brandImg, 0);
             sideGrid.Children.Add(_brandImg);
@@ -383,14 +541,15 @@ namespace YxPcButler
             StackPanel navStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
             navStack.Children.Add(MakeRailButton("proc", "进程", "M 3,4.5 C 3,3.7 3.7,3 4.5,3 L 8.5,3 C 9.3,3 10,3.7 10,4.5 L 10,8.5 C 10,9.3 9.3,10 8.5,10 L 4.5,10 C 3.7,10 3,9.3 3,8.5 Z M 3,13.5 C 3,12.7 3.7,12 4.5,12 L 8.5,12 C 9.3,12 10,12.7 10,13.5 L 10,17.5 C 10,18.3 9.3,19 8.5,19 L 4.5,19 C 3.7,19 3,18.3 3,17.5 Z M 12,13.5 C 12,12.7 12.7,12 13.5,12 L 17.5,12 C 18.3,12 19,12.7 19,13.5 L 19,17.5 C 19,18.3 18.3,19 17.5,19 L 13.5,19 C 12.7,19 12,18.3 12,17.5 Z M 15.5,2.2 L 19.8,6.5 L 15.5,10.8 L 11.2,6.5 Z"));
             navStack.Children.Add(MakeRailButton("home", "加速", "M 12.5,2.5 L 5.5,12.5 L 11,12.5 L 9.5,19.5 L 16.5,9.5 L 11,9.5 Z"));
+            navStack.Children.Add(MakeRailButton("protect", "保护", "M 11,2.5 L 18,5.2 L 18,10.8 C 18,15.2 15,18.4 11,19.8 C 7,18.4 4,15.2 4,10.8 L 4,5.2 Z M 8,11 L 10.3,13.3 L 14.5,8.8"));
             navStack.Children.Add(MakeRailButton("clean", "存储", "M 10,4.5 A 7,7 0 1 0 17.5,12 L 10,12 Z M 12.4,2.5 L 12.4,9.6 L 19.5,9.6 A 7.1,7.1 0 0 0 12.4,2.5 Z"));
+            navStack.Children.Add(MakeRailButton("tools", "工具", "M 4,4 L 10,4 L 10,10 L 4,10 Z M 12,4 L 18,4 L 18,10 L 12,10 Z M 4,12 L 10,12 L 10,18 L 4,18 Z M 15,12 L 15,18 M 12,15 L 18,15"));
             navStack.Children.Add(MakeRailButton("connect", "互联", "M 6.5,2.5 L 15.5,2.5 C 16.3,2.5 17,3.2 17,4 L 17,18 C 17,18.8 16.3,19.5 15.5,19.5 L 6.5,19.5 C 5.7,19.5 5,18.8 5,18 L 5,4 C 5,3.2 5.7,2.5 6.5,2.5 Z M 9.5,16.5 L 12.5,16.5"));
-            navStack.Children.Add(MakeRailButton("files", "快传", "M 4,8 L 17,8 M 13.5,4.5 L 17.5,8 L 13.5,11.5 M 18,14.5 L 5,14.5 M 8.5,11 L 4.5,14.5 L 8.5,18"));
             navStack.Children.Add(MakeRailButton("settings", "外观", "M 4,6 L 18,6 M 4,11.5 L 18,11.5 M 4,17 L 18,17 M 8,4 L 8,8 M 14.5,9.5 L 14.5,13.5 M 10,15 L 10,19"));
             Grid.SetRow(navStack, 1);
             sideGrid.Children.Add(navStack);
 
-            StackPanel foot = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
+            StackPanel foot = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) };
             foot.Children.Add(_yxWatermark);
             _selfMemText.Text = "--M";
             _selfMemText.FontSize = 9.5;
@@ -403,18 +562,18 @@ namespace YxPcButler
             sidebar.Child = sideGrid;
             body.Children.Add(sidebar);
 
-            // Right Content Area
             Grid rightArea = new Grid();
             rightArea.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             rightArea.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Grid.SetColumn(rightArea, 1);
 
-            Grid pageHost = new Grid { Margin = new Thickness(10, 10, 8, 6) };
+            Grid pageHost = new Grid { Margin = new Thickness(10, 8, 8, 6) };
             BuildPageProc();
             BuildPageHome();
+            BuildPageProtect();
             BuildPageClean();
+            BuildPageTools();
             BuildPageConnect();
-            BuildPageFiles();
             BuildPageSettings();
             foreach (KeyValuePair<string, UIElement> kv in _pages) pageHost.Children.Add(kv.Value);
             Grid.SetRow(pageHost, 0);
@@ -423,14 +582,14 @@ namespace YxPcButler
             Border statusBar = new Border
             {
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(10, 5, 10, 5),
+                Padding = new Thickness(10, 4, 10, 4),
             };
             statusBar.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
             statusBar.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
             DockPanel sbDock = new DockPanel();
             _restoreTrayBtn = MakeButton("恢复托盘", false, (s, e) => SetTrayHidden(false));
             _restoreTrayBtn.Margin = new Thickness(6, 0, 0, 0);
-            _restoreTrayBtn.Padding = new Thickness(7, 2, 7, 2);
+            _restoreTrayBtn.Padding = new Thickness(7, 1, 7, 1);
             _restoreTrayBtn.FontSize = 10.5;
             _restoreTrayBtn.Visibility = _cfg.TrayHidden ? Visibility.Visible : Visibility.Collapsed;
             DockPanel.SetDock(_restoreTrayBtn, Dock.Right);
@@ -459,7 +618,7 @@ namespace YxPcButler
             {
                 Content = label,
                 Width = width,
-                Height = 24,
+                Height = 23,
                 Margin = new Thickness(2, 0, 0, 0),
                 FontSize = 11.5,
                 Cursor = Cursors.Hand,
@@ -479,9 +638,9 @@ namespace YxPcButler
             Border itemRoot = new Border
             {
                 Width = 56,
-                Height = 56,
-                CornerRadius = new CornerRadius(10),
-                Margin = new Thickness(0, 0, 0, 4),
+                Height = 50,
+                CornerRadius = new CornerRadius(9),
+                Margin = new Thickness(0, 0, 0, 3),
                 Cursor = Cursors.Hand,
                 Background = Brushes.Transparent,
             };
@@ -490,7 +649,7 @@ namespace YxPcButler
             Border leftPill = new Border
             {
                 Width = 3,
-                Height = 20,
+                Height = 18,
                 CornerRadius = new CornerRadius(1.5),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -500,24 +659,13 @@ namespace YxPcButler
             leftPill.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
             g.Children.Add(leftPill);
 
-            StackPanel sp = new StackPanel
-            {
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            Border circle = new Border
-            {
-                Width = 28,
-                Height = 28,
-                CornerRadius = new CornerRadius(14),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Background = Brushes.Transparent,
-            };
+            StackPanel sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            Border circle = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), HorizontalAlignment = HorizontalAlignment.Center, Background = Brushes.Transparent };
             System.Windows.Shapes.Path ico = new System.Windows.Shapes.Path
             {
                 Data = Geometry.Parse(pathData),
-                Width = 16.5,
-                Height = 16.5,
+                Width = 15.5,
+                Height = 15.5,
                 Stretch = Stretch.Uniform,
                 StrokeThickness = 1.75,
                 StrokeStartLineCap = PenLineCap.Round,
@@ -530,37 +678,17 @@ namespace YxPcButler
             circle.Child = ico;
             sp.Children.Add(circle);
 
-            TextBlock lbl = new TextBlock
-            {
-                Text = label,
-                FontSize = 11.5,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 2, 0, 0),
-            };
+            TextBlock lbl = new TextBlock { Text = label, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 1, 0, 0) };
             lbl.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
             sp.Children.Add(lbl);
             g.Children.Add(sp);
             itemRoot.Child = g;
 
-            itemRoot.MouseEnter += (s, e) =>
-            {
-                if (_activePage != key) itemRoot.SetResourceReference(Border.BackgroundProperty, "SurfaceHoverBrush");
-            };
-            itemRoot.MouseLeave += (s, e) =>
-            {
-                if (_activePage != key) itemRoot.Background = Brushes.Transparent;
-            };
+            itemRoot.MouseEnter += (s, e) => { if (_activePage != key) itemRoot.SetResourceReference(Border.BackgroundProperty, "SurfaceHoverBrush"); };
+            itemRoot.MouseLeave += (s, e) => { if (_activePage != key) itemRoot.Background = Brushes.Transparent; };
             itemRoot.MouseLeftButtonUp += (s, e) => SwitchPage(key);
 
-            _navItems[key] = new NavRailItem
-            {
-                Key = key,
-                Root = itemRoot,
-                Pill = leftPill,
-                IconCircle = circle,
-                IconPath = ico,
-                Label = lbl,
-            };
+            _navItems[key] = new NavRailItem { Key = key, Root = itemRoot, Pill = leftPill, IconCircle = circle, IconPath = ico, Label = lbl };
             return itemRoot;
         }
 
@@ -592,13 +720,14 @@ namespace YxPcButler
                 }
             }
 
-            if (key == "proc") { RefreshProcesses(); RefreshStartupItems(); }
+            if (key == "proc") { RefreshProcesses(); RefreshStartupItems(); if (!_appsLoadedOnce) RefreshInstalledApps(); }
+            if (key == "protect") RefreshPopupRulesAndLogs();
             if (key == "clean") { if (_junkChecks.Count == 0) RunJunkScan(); PopulateDrivesCombo(); }
-            if (key == "connect") { RefreshQrAndNetwork(); RefreshDevicesList(); }
-            if (key == "files") { RefreshTransferList(); RefreshClipboardHistory(); }
+            if (key == "tools") RefreshCustomShortcuts();
+            if (key == "connect") { RefreshQrAndNetwork(); RefreshDevicesList(); RefreshTransferList(); RefreshClipboardHistory(); }
         }
 
-        // ---- PAGE 1 (FIRST & DEFAULT): 进程与自启 ----
+        // ---- PAGE 1 (DEFAULT): 进程 / 自启 / 应用卸载 ----
         private void BuildPageProc()
         {
             Grid g = new Grid();
@@ -608,57 +737,45 @@ namespace YxPcButler
 
             Border hero = MakeCard();
             hero.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
-            hero.Padding = new Thickness(12, 10, 12, 10);
+            hero.Padding = new Thickness(8, 8, 8, 9);
+            hero.Margin = new Thickness(0, 0, 0, 6);
             StackPanel hs = new StackPanel();
 
-            // Row 1: 3 Circular Donut Rings (内存 / CPU / 系统盘)
-            UniformGrid ringsRow = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 8) };
-            ringsRow.Children.Add(WrapRingWithCaption(_pRamRing, "内存"));
-            ringsRow.Children.Add(WrapRingWithCaption(_pCpuRing, "CPU"));
-            ringsRow.Children.Add(WrapRingWithCaption(_pDiskRing, "系统盘"));
-            hs.Children.Add(ringsRow);
+            // Compact top row: 3 Rings + 2 Vertical Capsules in one sleek horizontal band for 439px width!
+            Grid topBand = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            topBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            topBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            topBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            topBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.05, GridUnitType.Star) });
+            topBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
+            UIElement r1 = WrapRingWithCaption(_pRamRing, "内存"); Grid.SetColumn(r1, 0); topBand.Children.Add(r1);
+            UIElement r2 = WrapRingWithCaption(_pCpuRing, "CPU"); Grid.SetColumn(r2, 1); topBand.Children.Add(r2);
+            UIElement r3 = WrapRingWithCaption(_pDiskRing, "系统盘"); Grid.SetColumn(r3, 2); topBand.Children.Add(r3);
+            _pRamCap.HorizontalAlignment = HorizontalAlignment.Center; Grid.SetColumn(_pRamCap, 3); topBand.Children.Add(_pRamCap);
+            _pTempCap.HorizontalAlignment = HorizontalAlignment.Center; Grid.SetColumn(_pTempCap, 4); topBand.Children.Add(_pTempCap);
+            hs.Children.Add(topBand);
 
-            // Row 2: 2 Vertical Capsule Bars (Screenshot 2 style!)
-            UniformGrid capsRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 9) };
-            _pRamCap.HorizontalAlignment = HorizontalAlignment.Center;
-            _pTempCap.HorizontalAlignment = HorizontalAlignment.Center;
-            capsRow.Children.Add(_pRamCap);
-            capsRow.Children.Add(_pTempCap);
-            hs.Children.Add(capsRow);
-
-            // Row 3: Full-width solid blue-green "立即加速" button
             _pBoostBtn = MakePrimaryButton("立即加速", (s, e) => RunQuickOptimize());
-            _pBoostBtn.Height = 35;
-            _pBoostBtn.FontSize = 14;
+            _pBoostBtn.Height = 32;
+            _pBoostBtn.FontSize = 13.5;
             _pBoostBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
             hs.Children.Add(_pBoostBtn);
             hero.Child = hs;
             Grid.SetRow(hero, 0);
             g.Children.Add(hero);
 
-            // Segmented Switcher
-            Border segWrap = new Border
-            {
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(3),
-                BorderThickness = new Thickness(1),
-                Margin = new Thickness(0, 0, 0, 8),
-            };
+            // 3-way segmented switcher: 应用进程 | 开机自启 | 应用卸载
+            Border segWrap = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(3), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 6) };
             segWrap.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
             segWrap.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-            Grid segGrid = new Grid();
-            segGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            segGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            UniformGrid segGrid = new UniformGrid { Columns = 3 };
             _segProcBtn = MakeButton("应用进程", false, (s, e) => SwitchProcSub("proc"));
-            _segProcBtn.Padding = new Thickness(6, 5, 6, 5);
-            _segProcBtn.FontSize = 12;
+            _segProcBtn.Padding = new Thickness(4, 4, 4, 4); _segProcBtn.FontSize = 11.8;
             _segStartBtn = MakeButton("开机自启", false, (s, e) => SwitchProcSub("start"));
-            _segStartBtn.Padding = new Thickness(6, 5, 6, 5);
-            _segStartBtn.FontSize = 12;
-            Grid.SetColumn(_segProcBtn, 0);
-            Grid.SetColumn(_segStartBtn, 1);
-            segGrid.Children.Add(_segProcBtn);
-            segGrid.Children.Add(_segStartBtn);
+            _segStartBtn.Padding = new Thickness(4, 4, 4, 4); _segStartBtn.FontSize = 11.8;
+            _segAppsBtn = MakeButton("应用卸载", false, (s, e) => SwitchProcSub("apps"));
+            _segAppsBtn.Padding = new Thickness(4, 4, 4, 4); _segAppsBtn.FontSize = 11.8;
+            segGrid.Children.Add(_segProcBtn); segGrid.Children.Add(_segStartBtn); segGrid.Children.Add(_segAppsBtn);
             segWrap.Child = segGrid;
             Grid.SetRow(segWrap, 1);
             g.Children.Add(segWrap);
@@ -666,8 +783,10 @@ namespace YxPcButler
             Grid subHost = new Grid();
             _procSubPanel = BuildProcSubPanel();
             _startSubPanel = BuildStartSubPanel();
+            _appsSubPanel = BuildAppsSubPanel();
             subHost.Children.Add(_procSubPanel);
             subHost.Children.Add(_startSubPanel);
+            subHost.Children.Add(_appsSubPanel);
             Grid.SetRow(subHost, 2);
             g.Children.Add(subHost);
 
@@ -679,7 +798,7 @@ namespace YxPcButler
         {
             StackPanel sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
             sp.Children.Add(ring);
-            TextBlock cap = new TextBlock { Text = caption, FontSize = 10.8, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) };
+            TextBlock cap = new TextBlock { Text = caption, FontSize = 10.2, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 1, 0, 0) };
             cap.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
             sp.Children.Add(cap);
             return sp;
@@ -687,129 +806,102 @@ namespace YxPcButler
 
         private Grid BuildProcSubPanel()
         {
-            Border card = MakeCard();
-            card.Margin = new Thickness(0);
-            card.Padding = new Thickness(9, 8, 9, 8);
+            Border card = MakeCard(); card.Margin = new Thickness(0); card.Padding = new Thickness(9, 7, 9, 7);
             Grid pg = new Grid();
             pg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             pg.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            DockPanel top = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            DockPanel top = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
             Button rf = MakeButton("↻", false, (s, e) => RefreshProcesses());
-            rf.Padding = new Thickness(7, 3, 7, 3);
-            rf.FontSize = 12;
-            rf.ToolTip = "刷新进程列表";
-            DockPanel.SetDock(rf, Dock.Right);
-            top.Children.Add(rf);
-
-            _procSortBox.Template = _darkComboTpl;
-            _procSortBox.Width = 74;
-            _procSortBox.FontSize = 11.2;
-            _procSortBox.Margin = new Thickness(0, 0, 4, 0);
-            _procSortBox.Items.Add("按内存");
-            _procSortBox.Items.Add("按CPU");
-            _procSortBox.SelectedIndex = 0;
+            rf.Padding = new Thickness(7, 3, 7, 3); rf.FontSize = 11.5; DockPanel.SetDock(rf, Dock.Right); top.Children.Add(rf);
+            _procSortBox.Template = _darkComboTpl; _procSortBox.Width = 74; _procSortBox.FontSize = 11; _procSortBox.Margin = new Thickness(0, 0, 4, 0);
+            _procSortBox.Items.Add("按内存"); _procSortBox.Items.Add("按CPU"); _procSortBox.SelectedIndex = 0;
             _procSortBox.SelectionChanged += (s, e) => RenderProcesses();
-            DockPanel.SetDock(_procSortBox, Dock.Right);
-            top.Children.Add(_procSortBox);
-
+            DockPanel.SetDock(_procSortBox, Dock.Right); top.Children.Add(_procSortBox);
             _filterAppsBtn = MakeButton("应用", false, (s, e) => { _onlyAppsFilter = true; SyncProcFilterBtns(); RenderProcesses(); });
-            _filterAppsBtn.Padding = new Thickness(6, 3, 6, 3);
-            _filterAppsBtn.FontSize = 11;
-            _filterAppsBtn.Margin = new Thickness(0, 0, 3, 0);
-            DockPanel.SetDock(_filterAppsBtn, Dock.Right);
-            top.Children.Add(_filterAppsBtn);
-
+            _filterAppsBtn.Padding = new Thickness(7, 3, 7, 3); _filterAppsBtn.FontSize = 11; _filterAppsBtn.Margin = new Thickness(0, 0, 3, 0);
+            DockPanel.SetDock(_filterAppsBtn, Dock.Right); top.Children.Add(_filterAppsBtn);
             _filterAllBtn = MakeButton("全部", true, (s, e) => { _onlyAppsFilter = false; SyncProcFilterBtns(); RenderProcesses(); });
-            _filterAllBtn.Padding = new Thickness(6, 3, 6, 3);
-            _filterAllBtn.FontSize = 11;
-            _filterAllBtn.Margin = new Thickness(0, 0, 3, 0);
-            DockPanel.SetDock(_filterAllBtn, Dock.Right);
-            top.Children.Add(_filterAllBtn);
-
-            StyleDarkTextBox(_procSearchBox);
-            _procSearchBox.Margin = new Thickness(0, 0, 4, 0);
-            _procSearchBox.Padding = new Thickness(6, 3, 6, 3);
-            _procSearchBox.FontSize = 11.5;
-            _procSearchBox.ToolTip = "搜索进程";
-            _procSearchBox.TextChanged += (s, e) => RenderProcesses();
+            _filterAllBtn.Padding = new Thickness(7, 3, 7, 3); _filterAllBtn.FontSize = 11; _filterAllBtn.Margin = new Thickness(0, 0, 3, 0);
+            DockPanel.SetDock(_filterAllBtn, Dock.Right); top.Children.Add(_filterAllBtn);
+            StyleDarkTextBox(_procSearchBox); _procSearchBox.Margin = new Thickness(0, 0, 4, 0); _procSearchBox.Padding = new Thickness(6, 3, 6, 3);
+            _procSearchBox.FontSize = 11.2; _procSearchBox.TextChanged += (s, e) => RenderProcesses();
             top.Children.Add(_procSearchBox);
-            Grid.SetRow(top, 0);
-            pg.Children.Add(top);
+            Grid.SetRow(top, 0); pg.Children.Add(top);
 
             ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             _procListPanel.Children.Add(new TextBlock { Text = "正在加载进程与应用图标…", Margin = new Thickness(6, 8, 6, 8), FontSize = 11.5 });
             sv.Content = _procListPanel;
-            Grid.SetRow(sv, 1);
-            pg.Children.Add(sv);
+            Grid.SetRow(sv, 1); pg.Children.Add(sv);
             card.Child = pg;
-
-            Grid wrap = new Grid();
-            wrap.Children.Add(card);
-            return wrap;
+            Grid wrap = new Grid(); wrap.Children.Add(card); return wrap;
         }
 
         private Grid BuildStartSubPanel()
         {
-            Border card = MakeCard();
-            card.Margin = new Thickness(0);
-            card.Padding = new Thickness(9, 8, 9, 8);
+            Border card = MakeCard(); card.Margin = new Thickness(0); card.Padding = new Thickness(9, 7, 9, 7);
             Grid sg = new Grid();
             sg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             sg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             sg.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            DockPanel top = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            DockPanel top = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
             Button rf = MakeButton("↻", false, (s, e) => RefreshStartupItems());
-            rf.Padding = new Thickness(7, 3, 7, 3);
-            rf.FontSize = 12;
-            DockPanel.SetDock(rf, Dock.Right);
-            top.Children.Add(rf);
-            _procCountHint.Text = "用户级自启支持一键无损启停";
-            _procCountHint.FontSize = 11.5;
-            _procCountHint.VerticalAlignment = VerticalAlignment.Center;
-            _procCountHint.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            top.Children.Add(_procCountHint);
-            Grid.SetRow(top, 0);
-            sg.Children.Add(top);
+            rf.Padding = new Thickness(7, 3, 7, 3); rf.FontSize = 11.5; DockPanel.SetDock(rf, Dock.Right); top.Children.Add(rf);
+            _procCountHint.Text = "用户级自启支持无损一键启停"; _procCountHint.FontSize = 11.2; _procCountHint.VerticalAlignment = VerticalAlignment.Center;
+            _procCountHint.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); top.Children.Add(_procCountHint);
+            Grid.SetRow(top, 0); sg.Children.Add(top);
 
-            Border ownCard = new Border
-            {
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 6, 8, 6),
-                Margin = new Thickness(0, 0, 0, 6),
-            };
-            ownCard.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
-            ownCard.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            Border ownCard = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 5) };
+            ownCard.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush"); ownCard.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
             DockPanel ownRow = new DockPanel();
-            _ownLogoImg.Width = 24;
-            _ownLogoImg.Height = 24;
-            _ownLogoImg.Margin = new Thickness(0, 0, 8, 0);
+            _ownLogoImg.Width = 22; _ownLogoImg.Height = 22; _ownLogoImg.Margin = new Thickness(0, 0, 8, 0);
             RenderOptions.SetBitmapScalingMode(_ownLogoImg, BitmapScalingMode.HighQuality);
-            DockPanel.SetDock(_ownLogoImg, Dock.Left);
-            ownRow.Children.Add(_ownLogoImg);
-            _ownAutoStartCheck.Content = "开机自动启动云霄电脑管家";
-            _ownAutoStartCheck.IsChecked = _butler.GetOwnAutostart();
-            _ownAutoStartCheck.FontSize = 12;
-            _ownAutoStartCheck.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(_ownLogoImg, Dock.Left); ownRow.Children.Add(_ownLogoImg);
+            _ownAutoStartCheck.Content = "开机自动启动云霄电脑管家"; _ownAutoStartCheck.IsChecked = _butler.GetOwnAutostart();
+            _ownAutoStartCheck.FontSize = 11.8; _ownAutoStartCheck.VerticalAlignment = VerticalAlignment.Center;
             _ownAutoStartCheck.SetResourceReference(CheckBox.ForegroundProperty, "TextStrongBrush");
             _ownAutoStartCheck.Checked += (s, e) => { _butler.SetOwnAutostart(true); _cfg.Autostart = true; ConfigStore.Save(_cfg); ShowToast("已开启管家开机自启"); };
             _ownAutoStartCheck.Unchecked += (s, e) => { _butler.SetOwnAutostart(false); _cfg.Autostart = false; ConfigStore.Save(_cfg); ShowToast("已关闭管家开机自启"); };
-            ownRow.Children.Add(_ownAutoStartCheck);
-            ownCard.Child = ownRow;
-            Grid.SetRow(ownCard, 1);
-            sg.Children.Add(ownCard);
+            ownRow.Children.Add(_ownAutoStartCheck); ownCard.Child = ownRow;
+            Grid.SetRow(ownCard, 1); sg.Children.Add(ownCard);
 
             ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             sv.Content = _startupListPanel;
-            Grid.SetRow(sv, 2);
-            sg.Children.Add(sv);
+            Grid.SetRow(sv, 2); sg.Children.Add(sv);
             card.Child = sg;
+            Grid wrap = new Grid(); wrap.Children.Add(card); return wrap;
+        }
 
-            Grid wrap = new Grid();
-            wrap.Children.Add(card);
-            return wrap;
+        private Grid BuildAppsSubPanel()
+        {
+            Border card = MakeCard(); card.Margin = new Thickness(0); card.Padding = new Thickness(9, 7, 9, 7);
+            Grid ag = new Grid();
+            ag.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            ag.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            ag.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            DockPanel top = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            Button rf = MakeButton("↻", false, (s, e) => RefreshInstalledApps());
+            rf.Padding = new Thickness(7, 3, 7, 3); rf.FontSize = 11.5; DockPanel.SetDock(rf, Dock.Right); top.Children.Add(rf);
+            _appSortBox.Template = _darkComboTpl; _appSortBox.Width = 78; _appSortBox.FontSize = 11; _appSortBox.Margin = new Thickness(0, 0, 4, 0);
+            _appSortBox.Items.Add("按大小"); _appSortBox.Items.Add("按名称"); _appSortBox.Items.Add("按日期"); _appSortBox.SelectedIndex = 0;
+            _appSortBox.SelectionChanged += (s, e) => RenderInstalledApps();
+            DockPanel.SetDock(_appSortBox, Dock.Right); top.Children.Add(_appSortBox);
+            StyleDarkTextBox(_appSearchBox); _appSearchBox.Margin = new Thickness(0, 0, 4, 0); _appSearchBox.Padding = new Thickness(6, 3, 6, 3);
+            _appSearchBox.FontSize = 11.2; _appSearchBox.TextChanged += (s, e) => RenderInstalledApps();
+            top.Children.Add(_appSearchBox);
+            Grid.SetRow(top, 0); ag.Children.Add(top);
+
+            _appsStatText.Text = "正在读取已安装应用…"; _appsStatText.FontSize = 10.6; _appsStatText.Margin = new Thickness(2, 0, 0, 4);
+            _appsStatText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            Grid.SetRow(_appsStatText, 1); ag.Children.Add(_appsStatText);
+
+            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            sv.Content = _appsListPanel;
+            Grid.SetRow(sv, 2); ag.Children.Add(sv);
+            card.Child = ag;
+            Grid wrap = new Grid(); wrap.Children.Add(card); return wrap;
         }
 
         private void SwitchProcSub(string sub)
@@ -817,23 +909,31 @@ namespace YxPcButler
             _procSubMode = sub;
             _procSubPanel.Visibility = (sub == "proc") ? Visibility.Visible : Visibility.Collapsed;
             _startSubPanel.Visibility = (sub == "start") ? Visibility.Visible : Visibility.Collapsed;
-            if (sub == "proc")
+            _appsSubPanel.Visibility = (sub == "apps") ? Visibility.Visible : Visibility.Collapsed;
+
+            ApplySegStyle(_segProcBtn, sub == "proc");
+            ApplySegStyle(_segStartBtn, sub == "start");
+            ApplySegStyle(_segAppsBtn, sub == "apps");
+
+            if (sub == "apps" && !_appsLoadedOnce) RefreshInstalledApps();
+        }
+
+        private void ApplySegStyle(Button btn, bool active)
+        {
+            if (btn == null) return;
+            if (active)
             {
-                _segProcBtn.SetResourceReference(Button.BackgroundProperty, "SurfaceBrush");
-                _segProcBtn.SetResourceReference(Button.BorderBrushProperty, "BorderStrongBrush");
-                _segProcBtn.SetResourceReference(Button.ForegroundProperty, "AccentBrush");
-                _segStartBtn.Background = Brushes.Transparent;
-                _segStartBtn.BorderBrush = Brushes.Transparent;
-                _segStartBtn.SetResourceReference(Button.ForegroundProperty, "MutedBrush");
+                btn.SetResourceReference(Button.BackgroundProperty, "SurfaceBrush");
+                btn.SetResourceReference(Button.BorderBrushProperty, "BorderStrongBrush");
+                btn.SetResourceReference(Button.ForegroundProperty, "AccentBrush");
+                btn.BorderThickness = new Thickness(1);
             }
             else
             {
-                _segStartBtn.SetResourceReference(Button.BackgroundProperty, "SurfaceBrush");
-                _segStartBtn.SetResourceReference(Button.BorderBrushProperty, "BorderStrongBrush");
-                _segStartBtn.SetResourceReference(Button.ForegroundProperty, "AccentBrush");
-                _segProcBtn.Background = Brushes.Transparent;
-                _segProcBtn.BorderBrush = Brushes.Transparent;
-                _segProcBtn.SetResourceReference(Button.ForegroundProperty, "MutedBrush");
+                btn.Background = Brushes.Transparent;
+                btn.BorderBrush = Brushes.Transparent;
+                btn.SetResourceReference(Button.ForegroundProperty, "MutedBrush");
+                btn.BorderThickness = new Thickness(1);
             }
         }
 
@@ -849,11 +949,7 @@ namespace YxPcButler
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    if (t.Status == TaskStatus.RanToCompletion && t.Result != null)
-                    {
-                        _procCache = t.Result;
-                        RenderProcesses();
-                    }
+                    if (t.Status == TaskStatus.RanToCompletion && t.Result != null) { _procCache = t.Result; RenderProcesses(); }
                 }));
             });
         }
@@ -864,18 +960,15 @@ namespace YxPcButler
             bool byCpu = (_procSortBox.SelectedIndex == 1);
             List<ProcessItemDto> items = _procCache.Where(p =>
                 (!_onlyAppsFilter || p.Category == "应用") &&
-                (string.IsNullOrEmpty(kw) || (p.Name + " " + p.Title).ToLowerInvariant().Contains(kw))
-            ).ToList();
-
+                (string.IsNullOrEmpty(kw) || (p.Name + " " + p.Title).ToLowerInvariant().Contains(kw))).ToList();
             double maxMem = 128.0;
             for (int i = 0; i < items.Count; i++) if (items[i].MemMB > maxMem) maxMem = items[i].MemMB;
-
             if (byCpu) items.Sort((a, b) => b.CpuPercent.CompareTo(a.CpuPercent));
             else items.Sort((a, b) => b.MemMB.CompareTo(a.MemMB));
 
             int appCnt = 0;
             for (int i = 0; i < _procCache.Count; i++) if (_procCache[i].Category == "应用") appCnt++;
-            _segProcBtn.Content = string.Format("应用进程 ({0}/{1})", appCnt, _procCache.Count);
+            _segProcBtn.Content = string.Format("进程 ({0}/{1})", appCnt, _procCache.Count);
             if (_cardAppsNumRun != null) _cardAppsNumRun.Text = appCnt.ToString();
 
             _procListPanel.Children.Clear();
@@ -883,173 +976,184 @@ namespace YxPcButler
             for (int i = 0; i < show; i++)
             {
                 ProcessItemDto p = items[i];
-                int capturedPid = p.Pid;
-                string capturedName = p.Name;
-
-                Border row = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 6, 4, 6) };
+                int capturedPid = p.Pid; string capturedName = p.Name;
+                Border row = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 5, 4, 5) };
                 row.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
                 DockPanel dp = new DockPanel();
-
-                Image appIcon = new Image
-                {
-                    Width = 26,
-                    Height = 26,
-                    Source = IconCache.GetBitmapSource(p.IconKey),
-                    Margin = new Thickness(0, 0, 8, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
+                Image appIcon = new Image { Width = 26, Height = 26, Source = IconCache.GetBitmapSource(p.IconKey), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
                 RenderOptions.SetBitmapScalingMode(appIcon, BitmapScalingMode.HighQuality);
-                DockPanel.SetDock(appIcon, Dock.Left);
-                dp.Children.Add(appIcon);
+                DockPanel.SetDock(appIcon, Dock.Left); dp.Children.Add(appIcon);
 
                 if (p.Protected)
                 {
-                    Border badge = new Border
-                    {
-                        CornerRadius = new CornerRadius(5),
-                        Padding = new Thickness(5, 2, 5, 2),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(5, 0, 0, 0),
-                    };
+                    Border badge = new Border { CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 2, 6, 2), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
                     badge.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
-                    TextBlock tag = new TextBlock { Text = "保护", FontSize = 10 };
-                    tag.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-                    badge.Child = tag;
-                    DockPanel.SetDock(badge, Dock.Right);
-                    dp.Children.Add(badge);
+                    TextBlock tag = new TextBlock { Text = "保护", FontSize = 10 }; tag.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
+                    badge.Child = tag; DockPanel.SetDock(badge, Dock.Right); dp.Children.Add(badge);
                 }
                 else
                 {
                     Button kb = MakeButton("结束", false, (s, e) =>
                     {
                         if (MessageBox.Show("确定结束进程「" + capturedName + "」(PID " + capturedPid + ")？", "确认结束进程", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-                        string msg;
-                        _butler.KillProcess(capturedPid, out msg);
-                        ShowToast(msg);
-                        RefreshProcesses();
+                        string msg; _butler.KillProcess(capturedPid, out msg); ShowToast(msg); RefreshProcesses();
                     });
-                    kb.Padding = new Thickness(7, 2, 7, 2);
-                    kb.FontSize = 10.8;
-                    kb.Margin = new Thickness(5, 0, 0, 0);
-                    kb.VerticalAlignment = VerticalAlignment.Center;
-                    DockPanel.SetDock(kb, Dock.Right);
-                    dp.Children.Add(kb);
+                    kb.Padding = new Thickness(8, 2, 8, 2); kb.FontSize = 10.8; kb.Margin = new Thickness(6, 0, 0, 0); kb.VerticalAlignment = VerticalAlignment.Center;
+                    DockPanel.SetDock(kb, Dock.Right); dp.Children.Add(kb);
                 }
 
-                StackPanel memBox = new StackPanel { Width = 58, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 2, 0) };
+                StackPanel memBox = new StackPanel { Width = 66, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 2, 0) };
                 TextBlock memTxt = new TextBlock { Text = p.MemMB.ToString("F0") + "M", FontSize = 11.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right };
-                memTxt.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
-                memBox.Children.Add(memTxt);
+                memTxt.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush"); memBox.Children.Add(memTxt);
                 Border barTrack = new Border { Height = 4, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 2, 0, 0) };
                 barTrack.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
-                Border barFill = new Border
-                {
-                    Height = 4,
-                    CornerRadius = new CornerRadius(2),
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    Width = Math.Max(4, 58.0 * Math.Min(1.0, p.MemMB / maxMem)),
-                };
+                Border barFill = new Border { Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(4, 66.0 * Math.Min(1.0, p.MemMB / maxMem)) };
                 barFill.SetResourceReference(Border.BackgroundProperty, p.MemMB > 500 ? "WarnBrush" : "CapsuleFillBrush");
-                barTrack.Child = barFill;
-                memBox.Children.Add(barTrack);
-                DockPanel.SetDock(memBox, Dock.Right);
-                dp.Children.Add(memBox);
+                barTrack.Child = barFill; memBox.Children.Add(barTrack);
+                DockPanel.SetDock(memBox, Dock.Right); dp.Children.Add(memBox);
 
                 StackPanel info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                TextBlock title = new TextBlock
-                {
-                    Text = string.IsNullOrEmpty(p.Title) ? p.Name : p.Title,
-                    FontSize = 12.2,
-                    FontWeight = FontWeights.SemiBold,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                };
-                title.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
-                info.Children.Add(title);
-                TextBlock sub = new TextBlock
-                {
-                    Text = string.Format("{0} · CPU {1:F1}%", p.Name, p.CpuPercent),
-                    FontSize = 10,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                };
-                sub.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-                info.Children.Add(sub);
-                dp.Children.Add(info);
-                row.Child = dp;
-                _procListPanel.Children.Add(row);
+                TextBlock title = new TextBlock { Text = string.IsNullOrEmpty(p.Title) ? p.Name : p.Title, FontSize = 12.2, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+                title.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush"); info.Children.Add(title);
+                TextBlock sub = new TextBlock { Text = string.Format("{0} · CPU {1:F1}%", p.Name, p.CpuPercent), FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis };
+                sub.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); info.Children.Add(sub);
+                dp.Children.Add(info); row.Child = dp; _procListPanel.Children.Add(row);
             }
         }
 
         private void RefreshStartupItems()
         {
             List<StartupItemDto> items = _butler.GetStartupItems();
-            int enCnt = 0;
-            for (int i = 0; i < items.Count; i++) if (items[i].Enabled) enCnt++;
-            _segStartBtn.Content = string.Format("开机自启 ({0}/{1})", enCnt, items.Count);
+            int enCnt = 0; for (int i = 0; i < items.Count; i++) if (items[i].Enabled) enCnt++;
+            _segStartBtn.Content = string.Format("自启 ({0}/{1})", enCnt, items.Count);
             if (_cardStartNumRun != null) _cardStartNumRun.Text = enCnt.ToString();
 
             _startupListPanel.Children.Clear();
             for (int i = 0; i < items.Count; i++)
             {
                 StartupItemDto it = items[i];
-                Border row = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 6, 4, 6) };
+                Border row = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 5, 4, 5) };
                 row.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
                 DockPanel dp = new DockPanel();
-
-                Image appIcon = new Image
-                {
-                    Width = 26,
-                    Height = 26,
-                    Source = IconCache.GetBitmapSource(it.IconKey),
-                    Margin = new Thickness(0, 0, 8, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
+                Image appIcon = new Image { Width = 26, Height = 26, Source = IconCache.GetBitmapSource(it.IconKey), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
                 RenderOptions.SetBitmapScalingMode(appIcon, BitmapScalingMode.HighQuality);
-                DockPanel.SetDock(appIcon, Dock.Left);
-                dp.Children.Add(appIcon);
+                DockPanel.SetDock(appIcon, Dock.Left); dp.Children.Add(appIcon);
 
                 if (it.ReadOnly)
                 {
-                    Border roBadge = new Border { CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 2, 5, 2), VerticalAlignment = VerticalAlignment.Center };
+                    Border roBadge = new Border { CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 2, 6, 2), VerticalAlignment = VerticalAlignment.Center };
                     roBadge.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
-                    TextBlock ro = new TextBlock { Text = "系统", FontSize = 10 };
-                    ro.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-                    roBadge.Child = ro;
-                    DockPanel.SetDock(roBadge, Dock.Right);
-                    dp.Children.Add(roBadge);
+                    TextBlock ro = new TextBlock { Text = "系统", FontSize = 10 }; ro.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
+                    roBadge.Child = ro; DockPanel.SetDock(roBadge, Dock.Right); dp.Children.Add(roBadge);
                 }
                 else
                 {
-                    string idCap = it.Id;
-                    bool nextEn = !it.Enabled;
+                    string idCap = it.Id; bool nextEn = !it.Enabled;
                     Button tb = MakeButton(it.Enabled ? "禁用" : "启用", !it.Enabled, (s, e) =>
                     {
-                        string msg;
-                        _butler.ToggleStartupItem(idCap, nextEn, out msg);
-                        ShowToast(msg);
-                        RefreshStartupItems();
-                        _telemetry.TriggerMetaRefresh();
+                        string msg; _butler.ToggleStartupItem(idCap, nextEn, out msg); ShowToast(msg); RefreshStartupItems(); _telemetry.TriggerMetaRefresh();
                     });
-                    tb.Padding = new Thickness(7, 2, 7, 2);
-                    tb.FontSize = 10.8;
-                    tb.VerticalAlignment = VerticalAlignment.Center;
-                    DockPanel.SetDock(tb, Dock.Right);
-                    dp.Children.Add(tb);
+                    tb.Padding = new Thickness(8, 2, 8, 2); tb.FontSize = 10.8; tb.VerticalAlignment = VerticalAlignment.Center;
+                    DockPanel.SetDock(tb, Dock.Right); dp.Children.Add(tb);
                 }
 
                 StackPanel info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 TextBlock title = new TextBlock { Text = it.Name, FontSize = 12.2, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-                title.SetResourceReference(TextBlock.ForegroundProperty, it.Enabled ? "TextStrongBrush" : "DimBrush");
-                info.Children.Add(title);
+                title.SetResourceReference(TextBlock.ForegroundProperty, it.Enabled ? "TextStrongBrush" : "DimBrush"); info.Children.Add(title);
                 TextBlock sub = new TextBlock { Text = (it.Enabled ? "已启用 · " : "已禁用 · ") + it.Source, FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis };
-                sub.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-                info.Children.Add(sub);
-                dp.Children.Add(info);
-                row.Child = dp;
-                _startupListPanel.Children.Add(row);
+                sub.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); info.Children.Add(sub);
+                dp.Children.Add(info); row.Child = dp; _startupListPanel.Children.Add(row);
             }
         }
 
-        // ---- PAGE 2: 加速与体检 (Modeled After Screenshot 3!) ----
+        private void RefreshInstalledApps()
+        {
+            _appsLoadedOnce = true;
+            _appsStatText.Text = "正在读取已安装应用与图标…";
+            Task.Factory.StartNew(() => _butler.GetInstalledApps(), TaskCreationOptions.LongRunning).ContinueWith(t =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (t.Status == TaskStatus.RanToCompletion && t.Result != null)
+                    {
+                        _appsCache = t.Result;
+                        _segAppsBtn.Content = string.Format("卸载 ({0})", _appsCache.Count);
+                        if (_cardInstalledNumRun != null) _cardInstalledNumRun.Text = _appsCache.Count.ToString();
+                        RenderInstalledApps();
+                    }
+                }));
+            });
+        }
+
+        private void RenderInstalledApps()
+        {
+            string kw = (_appSearchBox.Text ?? "").Trim().ToLowerInvariant();
+            List<InstalledAppDto> items = _appsCache.Where(a =>
+                string.IsNullOrEmpty(kw) || (a.Name + " " + a.Publisher).ToLowerInvariant().Contains(kw)).ToList();
+
+            if (_appSortBox.SelectedIndex == 1) items.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+            else if (_appSortBox.SelectedIndex == 2) items.Sort((a, b) => string.Compare(b.InstallDate, a.InstallDate, StringComparison.Ordinal));
+            else items.Sort((a, b) => b.SizeBytes.CompareTo(a.SizeBytes));
+
+            long totalBytes = 0;
+            for (int i = 0; i < items.Count; i++) totalBytes += items[i].SizeBytes;
+            _appsStatText.Text = string.Format("共 {0} 款软件 · 估算占用 {1}", items.Count, FormatUtil.Bytes(totalBytes));
+
+            _appsListPanel.Children.Clear();
+            int show = Math.Min(120, items.Count);
+            for (int i = 0; i < show; i++)
+            {
+                InstalledAppDto app = items[i];
+                string idCap = app.Id; string nameCap = app.Name; string locCap = app.InstallLocation;
+                Border row = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 6, 4, 6) };
+                row.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                DockPanel dp = new DockPanel();
+
+                Image ico = new Image { Width = 28, Height = 28, Source = IconCache.GetBitmapSource(app.IconKey), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+                RenderOptions.SetBitmapScalingMode(ico, BitmapScalingMode.HighQuality);
+                DockPanel.SetDock(ico, Dock.Left); dp.Children.Add(ico);
+
+                if (app.IsSelf)
+                {
+                    Border selfBadge = new Border { CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 2, 6, 2), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+                    selfBadge.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+                    TextBlock sbTxt = new TextBlock { Text = "本应用", FontSize = 10 }; sbTxt.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                    selfBadge.Child = sbTxt; DockPanel.SetDock(selfBadge, Dock.Right); dp.Children.Add(selfBadge);
+                }
+                else
+                {
+                    Button ub = MakeButton("卸载", false, (s, e) =>
+                    {
+                        if (MessageBox.Show("确定启动「" + nameCap + "」官方卸载程序？", "确认卸载应用", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                        string msg; bool ok = _butler.LaunchUninstall(idCap, out msg); ShowToast(msg);
+                        if (ok) _telemetry.TriggerMetaRefresh();
+                    });
+                    ub.Padding = new Thickness(8, 2, 8, 2); ub.FontSize = 10.8; ub.Margin = new Thickness(4, 0, 0, 0); ub.VerticalAlignment = VerticalAlignment.Center;
+                    DockPanel.SetDock(ub, Dock.Right); dp.Children.Add(ub);
+                }
+
+                if (!string.IsNullOrEmpty(locCap) && Directory.Exists(locCap))
+                {
+                    Button db = MakeButton("目录", false, (s, e) => SystemButler.RevealInExplorer(locCap));
+                    db.Padding = new Thickness(6, 2, 6, 2); db.FontSize = 10.5; db.Margin = new Thickness(4, 0, 0, 0); db.VerticalAlignment = VerticalAlignment.Center;
+                    DockPanel.SetDock(db, Dock.Right); dp.Children.Add(db);
+                }
+
+                TextBlock sz = new TextBlock { Text = app.SizeBytes > 0 ? FormatUtil.Bytes(app.SizeBytes) : "--", FontSize = 11, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 2, 0) };
+                sz.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                DockPanel.SetDock(sz, Dock.Right); dp.Children.Add(sz);
+
+                StackPanel info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                TextBlock title = new TextBlock { Text = app.Name, FontSize = 12.2, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+                title.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush"); info.Children.Add(title);
+                string subText = string.Format("{0}{1}{2}", string.IsNullOrEmpty(app.Version) ? "" : ("v" + app.Version + " · "), string.IsNullOrEmpty(app.Publisher) ? app.Scope : app.Publisher, string.IsNullOrEmpty(app.InstallDate) ? "" : (" · " + app.InstallDate));
+                TextBlock sub = new TextBlock { Text = subText, FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis };
+                sub.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); info.Children.Add(sub);
+                dp.Children.Add(info); row.Child = dp; _appsListPanel.Children.Add(row);
+            }
+        }
+
+        // ---- PAGE 2: 加速与体检 ----
         private void BuildPageHome()
         {
             ScrollViewer sv = MakeScrollPage();
@@ -1057,228 +1161,683 @@ namespace YxPcButler
 
             Border hero = MakeCard();
             hero.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
-            hero.Padding = new Thickness(12, 11, 12, 11);
+            hero.Padding = new Thickness(12, 10, 12, 10);
             StackPanel hs = new StackPanel();
 
-            DockPanel headRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-            DockPanel.SetDock(_scoreRing, Dock.Right);
-            headRow.Children.Add(_scoreRing);
+            DockPanel headRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            DockPanel.SetDock(_scoreRing, Dock.Right); headRow.Children.Add(_scoreRing);
             StackPanel hTitles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            TextBlock bigTitle = new TextBlock { Text = "一键加速，飞速如新", FontSize = 18.5, FontWeight = FontWeights.Bold };
+            TextBlock bigTitle = new TextBlock { Text = "一键加速，飞速如新", FontSize = 19, FontWeight = FontWeights.Bold };
             bigTitle.SetResourceReference(TextBlock.ForegroundProperty, "TitleBrush");
-            _uptimeText.Text = "运行时间: --";
-            _uptimeText.FontSize = 10.5;
-            _uptimeText.Margin = new Thickness(0, 2, 0, 0);
+            _uptimeText.Text = "运行时间: --"; _uptimeText.FontSize = 10.5; _uptimeText.Margin = new Thickness(0, 2, 0, 0);
             _uptimeText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            hTitles.Children.Add(bigTitle);
-            hTitles.Children.Add(_uptimeText);
-            headRow.Children.Add(hTitles);
-            hs.Children.Add(headRow);
+            hTitles.Children.Add(bigTitle); hTitles.Children.Add(_uptimeText);
+            headRow.Children.Add(hTitles); hs.Children.Add(headRow);
 
-            UniformGrid capsRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 2, 0, 9) };
-            _hRamCap.HorizontalAlignment = HorizontalAlignment.Center;
-            _hTempCap.HorizontalAlignment = HorizontalAlignment.Center;
-            capsRow.Children.Add(_hRamCap);
-            capsRow.Children.Add(_hTempCap);
-            hs.Children.Add(capsRow);
+            UniformGrid capsRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 2, 0, 8) };
+            _hRamCap.HorizontalAlignment = HorizontalAlignment.Center; _hTempCap.HorizontalAlignment = HorizontalAlignment.Center;
+            capsRow.Children.Add(_hRamCap); capsRow.Children.Add(_hTempCap); hs.Children.Add(capsRow);
 
             UniformGrid btnRow = new UniformGrid { Columns = 2 };
-            _btnHealthOpt = MakePrimaryButton("一键加速", (s, e) => RunQuickOptimize());
-            _btnHealthOpt.Margin = new Thickness(0, 0, 4, 0);
-            _btnHealthScan = MakeButton("全面体检", false, (s, e) => RunHealthScan());
-            _btnHealthScan.Margin = new Thickness(4, 0, 0, 0);
-            btnRow.Children.Add(_btnHealthOpt);
-            btnRow.Children.Add(_btnHealthScan);
-            hs.Children.Add(btnRow);
+            _btnHealthOpt = MakePrimaryButton("一键加速", (s, e) => RunQuickOptimize()); _btnHealthOpt.Margin = new Thickness(0, 0, 4, 0);
+            _btnHealthScan = MakeButton("全面体检", false, (s, e) => RunHealthScan()); _btnHealthScan.Margin = new Thickness(4, 0, 0, 0);
+            btnRow.Children.Add(_btnHealthOpt); btnRow.Children.Add(_btnHealthScan); hs.Children.Add(btnRow);
 
-            _issuesPanel.Margin = new Thickness(0, 6, 0, 0);
-            hs.Children.Add(_issuesPanel);
-            hero.Child = hs;
-            sp.Children.Add(hero);
+            _smartBoostCheck.Content = string.Format("自动智能加速（内存 ≥{0}% 或临时 ≥1GB 时自动释放）", _cfg.SmartBoostRamThreshold);
+            _smartBoostCheck.IsChecked = _cfg.SmartBoostEnabled;
+            _smartBoostCheck.FontSize = 11; _smartBoostCheck.Margin = new Thickness(0, 7, 0, 0);
+            _smartBoostCheck.SetResourceReference(CheckBox.ForegroundProperty, "MutedBrush");
+            _smartBoostCheck.Checked += (s, e) => { _cfg.SmartBoostEnabled = true; ConfigStore.Save(_cfg); ShowToast("已开启自动智能加速"); };
+            _smartBoostCheck.Unchecked += (s, e) => { _cfg.SmartBoostEnabled = false; ConfigStore.Save(_cfg); ShowToast("已关闭自动智能加速"); };
+            hs.Children.Add(_smartBoostCheck);
 
-            // Screenshot-3-style clickable white entry cards
-            sp.Children.Add(MakeEntryCard(
-                "M 3,5 L 19,5 L 19,16 L 3,16 Z M 7,19 L 15,19 M 11,16 L 11,19 M 6,11 L 9,11 L 10.5,8 L 12.5,13.5 L 14,11 L 16,11",
-                "全面体检",
-                new Inline[] { new Run("全面检测内存、垃圾、磁盘与自启") },
-                () => RunHealthScan()));
+            _issuesPanel.Margin = new Thickness(0, 5, 0, 0); hs.Children.Add(_issuesPanel);
+            hero.Child = hs; sp.Children.Add(hero);
 
-            _cardDiskNumRun = new Run("-- GB") { FontWeight = FontWeights.Bold };
-            _cardDiskNumRun.SetResourceReference(Run.ForegroundProperty, "AccentBrush");
-            sp.Children.Add(MakeEntryCard(
-                "M 3,8 L 19,8 L 19,16 C 19,17 18,17.5 17,17.5 L 5,17.5 C 4,17.5 3,17 3,16 Z M 6.5,12.8 L 8,12.8 M 10.5,12.8 L 11,12.8",
-                "系统存储空间管理",
-                new Inline[] { new Run("系统盘可用空间: "), _cardDiskNumRun },
-                () => SwitchPage("clean")));
+            _cardPopupNumRun = new Run("0") { FontWeight = FontWeights.Bold }; _cardPopupNumRun.SetResourceReference(Run.ForegroundProperty, "AccentBrush");
+            sp.Children.Add(MakeEntryCard("M 11,2.5 L 18,5.2 L 18,10.8 C 18,15.2 15,18.4 11,19.8 C 7,18.4 4,15.2 4,10.8 L 4,5.2 Z M 8,11 L 10.3,13.3 L 14.5,8.8", "系统保护与病毒查杀", new Inline[] { new Run("Windows Defender · 已拦截弹窗 "), _cardPopupNumRun, new Run(" 次") }, () => SwitchPage("protect")));
 
-            _cardAppsNumRun = new Run("--") { FontWeight = FontWeights.Bold };
-            _cardAppsNumRun.SetResourceReference(Run.ForegroundProperty, "AccentBrush");
-            sp.Children.Add(MakeEntryCard(
-                "M 3,4 L 18,4 L 18,17 L 3,17 Z M 3,8 L 18,8 M 8,11 L 8,14 M 12,11 L 15,11",
-                "应用进程管理",
-                new Inline[] { new Run("当前有 "), _cardAppsNumRun, new Run(" 个应用进行中") },
-                () => { SwitchPage("proc"); SwitchProcSub("proc"); _onlyAppsFilter = true; SyncProcFilterBtns(); RenderProcesses(); }));
+            _cardDiskNumRun = new Run("-- GB") { FontWeight = FontWeights.Bold }; _cardDiskNumRun.SetResourceReference(Run.ForegroundProperty, "AccentBrush");
+            sp.Children.Add(MakeEntryCard("M 3,8 L 19,8 L 19,16 C 19,17 18,17.5 17,17.5 L 5,17.5 C 4,17.5 3,17 3,16 Z M 6.5,12.8 L 8,12.8 M 10.5,12.8 L 11,12.8", "存储与重复文件管理", new Inline[] { new Run("系统盘可用空间: "), _cardDiskNumRun }, () => SwitchPage("clean")));
 
-            _cardStartNumRun = new Run("--") { FontWeight = FontWeights.Bold };
-            _cardStartNumRun.SetResourceReference(Run.ForegroundProperty, "AccentBrush");
-            sp.Children.Add(MakeEntryCard(
-                "M 11,3 L 11,10.5 M 6.5,5.5 A 6.5,6.5 0 1 0 15.5,5.5",
-                "开机启动项管理",
-                new Inline[] { new Run("当前已启用 "), _cardStartNumRun, new Run(" 项开机自启") },
-                () => { SwitchPage("proc"); SwitchProcSub("start"); }));
+            _cardAppsNumRun = new Run("--") { FontWeight = FontWeights.Bold }; _cardAppsNumRun.SetResourceReference(Run.ForegroundProperty, "AccentBrush");
+            sp.Children.Add(MakeEntryCard("M 3,4 L 18,4 L 18,17 L 3,17 Z M 3,8 L 18,8 M 8,11 L 8,14 M 12,11 L 15,11", "应用进程管理", new Inline[] { new Run("当前有 "), _cardAppsNumRun, new Run(" 个应用进行中") }, () => { SwitchPage("proc"); SwitchProcSub("proc"); _onlyAppsFilter = true; SyncProcFilterBtns(); RenderProcesses(); }));
 
-            // Stacked wide Ring + Area Waveform cards (crisp at 340px width!)
+            _cardStartNumRun = new Run("--") { FontWeight = FontWeights.Bold }; _cardStartNumRun.SetResourceReference(Run.ForegroundProperty, "AccentBrush");
+            sp.Children.Add(MakeEntryCard("M 11,3 L 11,10.5 M 6.5,5.5 A 6.5,6.5 0 1 0 15.5,5.5", "开机启动项管理", new Inline[] { new Run("当前已启用 "), _cardStartNumRun, new Run(" 项开机自启") }, () => { SwitchPage("proc"); SwitchProcSub("start"); }));
+
+            _cardInstalledNumRun = new Run("--") { FontWeight = FontWeights.Bold }; _cardInstalledNumRun.SetResourceReference(Run.ForegroundProperty, "AccentBrush");
+            sp.Children.Add(MakeEntryCard("M 4,6 L 18,6 M 8.5,6 L 9.2,3.5 L 12.8,3.5 L 13.5,6 M 6,6 L 6.8,18.2 C 6.9,19 7.5,19.5 8.3,19.5 L 13.7,19.5 C 14.5,19.5 15.1,19 15.2,18.2 L 16,6", "应用卸载管理", new Inline[] { new Run("已安装 "), _cardInstalledNumRun, new Run(" 款软件，点击清理") }, () => { SwitchPage("proc"); SwitchProcSub("apps"); }));
+
             sp.Children.Add(MakeRingChartCard("CPU 实时曲线", _hCpuRing, _cpuSubText, _cpuLine, _cpuArea));
             sp.Children.Add(MakeRingChartCard("内存实时曲线", _hMemRing, _ramSubText, _ramLine, _ramArea));
 
             Border ioCard = MakeCard();
             UniformGrid ug = new UniformGrid { Columns = 3 };
-            ug.Children.Add(MakeMiniStat("网络 ↓", _netDownText));
-            ug.Children.Add(MakeMiniStat("网络 ↑", _netUpText));
-            ug.Children.Add(MakeMiniStat("磁盘 R/W", _diskIoText));
-            ioCard.Child = ug;
-            sp.Children.Add(ioCard);
+            ug.Children.Add(MakeMiniStat("网络 ↓", _netDownText)); ug.Children.Add(MakeMiniStat("网络 ↑", _netUpText)); ug.Children.Add(MakeMiniStat("磁盘 R/W", _diskIoText));
+            ioCard.Child = ug; sp.Children.Add(ioCard);
 
             Border drvCard = MakeCard();
             StackPanel ds = new StackPanel();
             TextBlock dt = new TextBlock { Text = "磁盘分区圆环", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
             dt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
-            ds.Children.Add(dt);
-            ds.Children.Add(_drivesRingPanel);
-            drvCard.Child = ds;
-            sp.Children.Add(drvCard);
+            ds.Children.Add(dt); ds.Children.Add(_drivesRingPanel); drvCard.Child = ds; sp.Children.Add(drvCard);
 
-            sv.Content = sp;
-            _pages["home"] = sv;
+            sv.Content = sp; _pages["home"] = sv;
         }
 
-        private Border MakeEntryCard(string iconData, string title, Inline[] subtitleInlines, Action onClick)
+        // ---- PAGE 3: 系统保护 (Defender + 弹窗拦截 + 修复) ----
+        private void BuildPageProtect()
         {
-            Border card = new Border
-            {
-                CornerRadius = new CornerRadius(11),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(11, 10, 11, 10),
-                Margin = new Thickness(0, 0, 0, 7),
-                Cursor = Cursors.Hand,
-            };
-            card.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
-            card.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-            card.MouseEnter += (s, e) => card.SetResourceReference(Border.BorderBrushProperty, "BorderStrongBrush");
-            card.MouseLeave += (s, e) => card.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-            card.MouseLeftButtonUp += (s, e) => { if (onClick != null) onClick(); };
-
-            DockPanel dp = new DockPanel();
-            Border iconBox = new Border
-            {
-                Width = 30,
-                Height = 30,
-                CornerRadius = new CornerRadius(8),
-                Margin = new Thickness(0, 0, 10, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            iconBox.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
-            System.Windows.Shapes.Path p = new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse(iconData),
-                Width = 16,
-                Height = 16,
-                Stretch = Stretch.Uniform,
-                StrokeThickness = 1.7,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                StrokeLineJoin = PenLineJoin.Round,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            p.SetResourceReference(Shape.StrokeProperty, "AccentBrush");
-            iconBox.Child = p;
-            DockPanel.SetDock(iconBox, Dock.Left);
-            dp.Children.Add(iconBox);
-
-            TextBlock chev = new TextBlock { Text = "›", FontSize = 20, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, -2, 1, 0) };
-            chev.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-            DockPanel.SetDock(chev, Dock.Right);
-            dp.Children.Add(chev);
-
-            StackPanel texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            TextBlock t = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.Bold };
-            t.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
-            texts.Children.Add(t);
-            TextBlock sub = new TextBlock { FontSize = 11, Margin = new Thickness(0, 1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
-            sub.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            for (int i = 0; i < subtitleInlines.Length; i++) sub.Inlines.Add(subtitleInlines[i]);
-            texts.Children.Add(sub);
-            dp.Children.Add(texts);
-
-            card.Child = dp;
-            return card;
-        }
-
-        private Border MakeRingChartCard(string title, RingGaugeControl ring, TextBlock subTxt, Polyline line, Polygon area)
-        {
-            Border b = MakeCard();
-            b.Padding = new Thickness(11, 9, 11, 9);
+            ScrollViewer sv = MakeScrollPage();
             StackPanel sp = new StackPanel();
-            TextBlock t = new TextBlock { Text = title, FontSize = 12, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 5) };
-            t.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
-            sp.Children.Add(t);
+            sp.Children.Add(MakePageHeader("系统保护与弹窗拦截", "调用官方 Windows Defender 引擎查杀，拦截第三方广告弹窗"));
 
-            Grid body = new Grid();
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Border defCard = MakeCard();
+            defCard.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
+            StackPanel ds = new StackPanel();
+            TextBlock dt = new TextBlock { Text = "Windows Defender 病毒查杀", FontSize = 13.5, FontWeight = FontWeights.Bold };
+            dt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); ds.Children.Add(dt);
+            _defStatusText.Text = "就绪 · 调用本机微软官方安全引擎"; _defStatusText.FontSize = 11.2; _defStatusText.Margin = new Thickness(0, 3, 0, 8); _defStatusText.TextWrapping = TextWrapping.Wrap;
+            _defStatusText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); ds.Children.Add(_defStatusText);
+            UniformGrid dBtns = new UniformGrid { Columns = 3 };
+            _btnDefQuick = MakePrimaryButton("快速查杀", (s, e) => RunDefenderScan(false)); _btnDefQuick.Margin = new Thickness(0, 0, 4, 0);
+            _btnDefFull = MakeButton("全盘查杀", false, (s, e) => RunDefenderScan(true)); _btnDefFull.Margin = new Thickness(2, 0, 2, 0);
+            _btnDefCancel = MakeButton("取消", false, (s, e) => { if (_defCts != null) _defCts.Cancel(); }); _btnDefCancel.IsEnabled = false; _btnDefCancel.Margin = new Thickness(4, 0, 0, 0);
+            dBtns.Children.Add(_btnDefQuick); dBtns.Children.Add(_btnDefFull); dBtns.Children.Add(_btnDefCancel);
+            ds.Children.Add(dBtns);
+            defCard.Child = ds; sp.Children.Add(defCard);
 
-            Grid.SetColumn(ring, 0); body.Children.Add(ring);
-            Border box = new Border
+            Border popCard = MakeCard();
+            StackPanel ps = new StackPanel();
+            DockPanel pHead = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            Button scanPopBtn = MakeButton("立即扫描", false, (s, e) =>
             {
-                Height = 52,
-                CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(1),
-                ClipToBounds = true,
-            };
-            box.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
-            box.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-            area.Opacity = 0.22;
-            area.SetResourceReference(Shape.FillProperty, "AccentBrush");
-            line.StrokeThickness = 1.8;
-            line.SetResourceReference(Shape.StrokeProperty, "AccentBrush");
-            Canvas cv = new Canvas();
-            cv.Children.Add(area);
-            cv.Children.Add(line);
-            box.Child = cv;
-            Grid.SetColumn(box, 2); body.Children.Add(box);
-            sp.Children.Add(body);
+                int n = _protection.ScanAndBlockPopupsOnce();
+                RefreshPopupRulesAndLogs();
+                ShowToast(string.Format("弹窗扫描完成，本次关闭 {0} 个广告弹窗。", n));
+            });
+            scanPopBtn.Padding = new Thickness(9, 3, 9, 3); scanPopBtn.FontSize = 11.2;
+            DockPanel.SetDock(scanPopBtn, Dock.Right); pHead.Children.Add(scanPopBtn);
+            TextBlock pt = new TextBlock { Text = "应用弹窗管理", FontSize = 13.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+            pt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); pHead.Children.Add(pt);
+            ps.Children.Add(pHead);
 
-            subTxt.Text = "--";
-            subTxt.FontSize = 10.2;
-            subTxt.Margin = new Thickness(0, 4, 0, 0);
-            subTxt.TextTrimming = TextTrimming.CharacterEllipsis;
-            subTxt.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            sp.Children.Add(subTxt);
-            b.Child = sp;
-            return b;
+            _popupToggleCheck.Content = "开启后台静默广告弹窗拦截（安全白名单保护系统进程）";
+            _popupToggleCheck.IsChecked = _cfg.PopupBlockEnabled; _popupToggleCheck.FontSize = 11.5;
+            _popupToggleCheck.SetResourceReference(CheckBox.ForegroundProperty, "TextBrush");
+            _popupToggleCheck.Checked += (s, e) => { _cfg.PopupBlockEnabled = true; ConfigStore.Save(_cfg); ShowToast("已开启弹窗拦截"); };
+            _popupToggleCheck.Unchecked += (s, e) => { _cfg.PopupBlockEnabled = false; ConfigStore.Save(_cfg); ShowToast("已关闭弹窗拦截"); };
+            ps.Children.Add(_popupToggleCheck);
+
+            _popupStatText.FontSize = 11; _popupStatText.Margin = new Thickness(0, 4, 0, 6);
+            _popupStatText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush"); ps.Children.Add(_popupStatText);
+
+            DockPanel addRuleRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            Button addRuleBtn = MakePrimaryButton("添加规则", (s, e) =>
+            {
+                string r = (_popupRuleBox.Text ?? "").Trim();
+                if (r.Length < 2) { ShowToast("请输入至少 2 个字符的进程名或标题关键词"); return; }
+                lock (_cfg)
+                {
+                    if (_cfg.PopupRules == null) _cfg.PopupRules = new List<string>();
+                    if (!_cfg.PopupRules.Any(x => string.Equals(x, r, StringComparison.OrdinalIgnoreCase)))
+                        _cfg.PopupRules.Add(r);
+                    ConfigStore.Save(_cfg);
+                }
+                _popupRuleBox.Text = ""; RefreshPopupRulesAndLogs(); ShowToast("已添加弹窗拦截规则：" + r);
+            });
+            addRuleBtn.Padding = new Thickness(10, 4, 10, 4); addRuleBtn.FontSize = 11.2;
+            DockPanel.SetDock(addRuleBtn, Dock.Right); addRuleRow.Children.Add(addRuleBtn);
+            StyleDarkTextBox(_popupRuleBox); _popupRuleBox.Margin = new Thickness(0, 0, 6, 0);
+            _popupRuleBox.ToolTip = "输入要拦截的进程名或弹窗标题关键词";
+            addRuleRow.Children.Add(_popupRuleBox); ps.Children.Add(addRuleRow);
+
+            ps.Children.Add(_popupRulesPanel);
+            TextBlock logHdr = new TextBlock { Text = "最近拦截记录", FontSize = 11.5, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 6, 0, 3) };
+            logHdr.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); ps.Children.Add(logHdr);
+            ps.Children.Add(_popupLogPanel);
+            popCard.Child = ps; sp.Children.Add(popCard);
+
+            // System protection quick repairs
+            sp.Children.Add(MakeEntryCard("M 11,3 L 18,6 L 18,11 C 18,15 15,18 11,19 C 7,18 4,15 4,11 L 4,6 Z", "Windows 安全中心", new Inline[] { new Run("管理隔离区、防火墙与实时防护") }, () => { string m; ProtectionManager.OpenSystemUri("windowsdefender://", out m); ShowToast(m); }));
+            sp.Children.Add(MakeEntryCard("M 4,11 A 7,7 0 1 1 17.5,14 M 18,9 L 18,14 L 13,14", "检查 Windows 更新", new Inline[] { new Run("获取最新系统安全补丁") }, () => { string m; ProtectionManager.OpenSystemUri("ms-settings:windowsupdate", out m); ShowToast(m); }));
+            sp.Children.Add(MakeEntryCard("M 3,15 L 19,15 L 19,18 L 3,18 Z M 6,6 L 16,6 L 16,12 L 6,12 Z", "一键修复任务栏", new Inline[] { new Run("安全重启桌面资源管理器解决任务栏假死") }, () =>
+            {
+                if (MessageBox.Show("将短暂重启 Explorer 以修复任务栏（桌面闪烁约 1 秒），是否继续？", "修复任务栏", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                Task.Factory.StartNew(() => { string m; ProtectionManager.RestartTaskbarExplorer(out m); return m; }).ContinueWith(t => Dispatcher.BeginInvoke(new Action(() => ShowToast(t.Result))));
+            }));
+            sp.Children.Add(MakeEntryCard("M 4,5 L 18,5 L 18,17 L 4,17 Z M 8,10 L 14,10 M 8,13 L 12,13", "默认应用设置", new Inline[] { new Run("查看或恢复默认浏览器与应用关联") }, () => { string m; ProtectionManager.OpenSystemUri("ms-settings:defaultapps", out m); ShowToast(m); }));
+
+            sv.Content = sp; _pages["protect"] = sv;
         }
 
-        private StackPanel MakeMiniStat(string label, TextBlock valTxt)
+        private void RunDefenderScan(bool full)
         {
-            StackPanel sp = new StackPanel { Margin = new Thickness(2, 1, 2, 1) };
-            TextBlock l = new TextBlock { Text = label, FontSize = 10.5 };
-            l.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            valTxt.Text = "0 B/s";
-            valTxt.FontSize = 12.2;
-            valTxt.FontWeight = FontWeights.Bold;
-            valTxt.Margin = new Thickness(0, 2, 0, 0);
-            valTxt.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
-            sp.Children.Add(l);
-            sp.Children.Add(valTxt);
-            return sp;
+            if (_defCts != null) _defCts.Cancel();
+            _defCts = new CancellationTokenSource();
+            _btnDefQuick.IsEnabled = false; _btnDefFull.IsEnabled = false; _btnDefCancel.IsEnabled = true;
+            _defStatusText.Text = full ? "正在执行全盘病毒查杀（可能需要数分钟）…" : "正在执行 Defender 快速查杀…";
+            _protection.RunDefenderScanAsync(full, _defCts.Token).ContinueWith(t =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _btnDefQuick.IsEnabled = true; _btnDefFull.IsEnabled = true; _btnDefCancel.IsEnabled = false;
+                    if (t.Status == TaskStatus.RanToCompletion && t.Result != null)
+                    {
+                        _defStatusText.Text = t.Result.Summary;
+                        ShowToast(t.Result.Summary);
+                    }
+                }));
+            });
         }
 
+        private void RefreshPopupRulesAndLogs()
+        {
+            _popupStatText.Text = string.Format("累计拦截广告弹窗：{0} 次（内置 14 条高危广告规则 + 自定义规则）", _protection.BlockedCount);
+            if (_cardPopupNumRun != null) _cardPopupNumRun.Text = _protection.BlockedCount.ToString();
+
+            _popupRulesPanel.Children.Clear();
+            List<string> rules;
+            lock (_cfg) { rules = _cfg.PopupRules != null ? new List<string>(_cfg.PopupRules) : new List<string>(); }
+            WrapPanel wp = new WrapPanel();
+            for (int i = 0; i < rules.Count; i++)
+            {
+                string r = rules[i];
+                Button chip = MakeButton(r + " ✕", false, (s, e) =>
+                {
+                    lock (_cfg) { _cfg.PopupRules.RemoveAll(x => string.Equals(x, r, StringComparison.OrdinalIgnoreCase)); ConfigStore.Save(_cfg); }
+                    RefreshPopupRulesAndLogs();
+                });
+                chip.FontSize = 10.2; chip.Padding = new Thickness(7, 2, 7, 2); chip.Margin = new Thickness(0, 0, 4, 4);
+                wp.Children.Add(chip);
+            }
+            _popupRulesPanel.Children.Add(wp);
+
+            _popupLogPanel.Children.Clear();
+            List<PopupLogDto> logs = _protection.GetPopupLogs();
+            if (logs.Count == 0)
+            {
+                TextBlock empty = new TextBlock { Text = "暂无拦截记录，环境很纯净。", FontSize = 10.8 };
+                empty.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush"); _popupLogPanel.Children.Add(empty);
+            }
+            else
+            {
+                for (int i = 0; i < Math.Min(8, logs.Count); i++)
+                {
+                    PopupLogDto l = logs[i];
+                    TextBlock t = new TextBlock { Text = string.Format("[{0}] {1} · {2} ({3})", l.Time, l.ProcessName, l.WindowTitle, l.MatchedRule), FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 1) };
+                    t.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); _popupLogPanel.Children.Add(t);
+                }
+            }
+        }
+
+        // ---- PAGE 4: 存储 (深度清理 / 大文件 / 重复文件) ----
+        private void BuildPageClean()
+        {
+            Grid g = new Grid();
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            DockPanel hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            Button senseBtn = MakeButton("存储感知", false, (s, e) => { string m; ToolboxManager.RunBuiltinTool("storage_sense", out m); ShowToast(m); });
+            senseBtn.Padding = new Thickness(8, 3, 8, 3); senseBtn.FontSize = 11; DockPanel.SetDock(senseBtn, Dock.Right); hdr.Children.Add(senseBtn);
+            TextBlock ht = new TextBlock { Text = "存储空间管理", FontSize = 17.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+            ht.SetResourceReference(TextBlock.ForegroundProperty, "TitleBrush"); hdr.Children.Add(ht);
+            Grid.SetRow(hdr, 0); g.Children.Add(hdr);
+
+            Border segWrap = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(3), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 7) };
+            segWrap.SetResourceReference(Border.BackgroundProperty, "Surface2Brush"); segWrap.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            UniformGrid segGrid = new UniformGrid { Columns = 3 };
+            _segJunkBtn = MakeButton("深度清理", false, (s, e) => SwitchCleanSub("junk")); _segJunkBtn.Padding = new Thickness(4, 4, 4, 4); _segJunkBtn.FontSize = 11.8;
+            _segLargeBtn = MakeButton("大文件", false, (s, e) => SwitchCleanSub("large")); _segLargeBtn.Padding = new Thickness(4, 4, 4, 4); _segLargeBtn.FontSize = 11.8;
+            _segDupBtn = MakeButton("重复文件", false, (s, e) => SwitchCleanSub("dup")); _segDupBtn.Padding = new Thickness(4, 4, 4, 4); _segDupBtn.FontSize = 11.8;
+            segGrid.Children.Add(_segJunkBtn); segGrid.Children.Add(_segLargeBtn); segGrid.Children.Add(_segDupBtn);
+            segWrap.Child = segGrid; Grid.SetRow(segWrap, 1); g.Children.Add(segWrap);
+
+            Grid host = new Grid();
+            // Sub 1: Junk
+            _junkSubPanel = new Grid();
+            Border jCard = MakeCard(); jCard.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush"); jCard.Margin = new Thickness(0);
+            StackPanel jOuter = new StackPanel();
+            DockPanel jTop = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            _junkRing.Margin = new Thickness(0, 0, 10, 0); DockPanel.SetDock(_junkRing, Dock.Left); jTop.Children.Add(_junkRing);
+            StackPanel jListWrap = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            jListWrap.Children.Add(_junkListPanel);
+            _junkSummaryText.FontSize = 11.2; _junkSummaryText.Margin = new Thickness(0, 4, 0, 0); _junkSummaryText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            jListWrap.Children.Add(_junkSummaryText); jTop.Children.Add(jListWrap); jOuter.Children.Add(jTop);
+            UniformGrid jBtns = new UniformGrid { Columns = 2 };
+            _btnJunkScan = MakeButton("重新扫描", false, (s, e) => RunJunkScan()); _btnJunkScan.Margin = new Thickness(0, 0, 4, 0);
+            _btnJunkClean = MakePrimaryButton("清理勾选项", (s, e) => RunJunkClean()); _btnJunkClean.Margin = new Thickness(4, 0, 0, 0);
+            jBtns.Children.Add(_btnJunkScan); jBtns.Children.Add(_btnJunkClean); jOuter.Children.Add(jBtns);
+            jCard.Child = jOuter; _junkSubPanel.Children.Add(jCard);
+
+            // Sub 2: Large files
+            _largeSubPanel = new Grid();
+            Border lCard = MakeCard(); lCard.Margin = new Thickness(0); lCard.Padding = new Thickness(10, 8, 10, 8);
+            Grid lg = new Grid();
+            lg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            lg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            lg.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            DockPanel lRow1 = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            _largeMinBox.Template = _darkComboTpl; _largeMinBox.Width = 86; _largeMinBox.Items.Add("≥ 50MB"); _largeMinBox.Items.Add("≥ 100MB"); _largeMinBox.Items.Add("≥ 500MB"); _largeMinBox.Items.Add("≥ 1GB"); _largeMinBox.SelectedIndex = 1;
+            DockPanel.SetDock(_largeMinBox, Dock.Right); lRow1.Children.Add(_largeMinBox);
+            _largeDriveBox.Template = _darkComboTpl; _largeDriveBox.Margin = new Thickness(0, 0, 6, 0); lRow1.Children.Add(_largeDriveBox);
+            Grid.SetRow(lRow1, 0); lg.Children.Add(lRow1);
+            DockPanel lRow2 = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            _btnLargeCancel = MakeButton("取消", false, (s, e) => { if (_largeCts != null) _largeCts.Cancel(); }); _btnLargeCancel.IsEnabled = false; _btnLargeCancel.Padding = new Thickness(10, 4, 10, 4); DockPanel.SetDock(_btnLargeCancel, Dock.Right); lRow2.Children.Add(_btnLargeCancel);
+            _btnLargeScan = MakePrimaryButton("扫描大文件", (s, e) => RunLargeScan()); _btnLargeScan.Padding = new Thickness(12, 4, 12, 4); _btnLargeScan.Margin = new Thickness(0, 0, 6, 0); DockPanel.SetDock(_btnLargeScan, Dock.Right); lRow2.Children.Add(_btnLargeScan);
+            _largeStatText.Text = "大文件定位"; _largeStatText.FontSize = 11.2; _largeStatText.VerticalAlignment = VerticalAlignment.Center; _largeStatText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); lRow2.Children.Add(_largeStatText);
+            Grid.SetRow(lRow2, 1); lg.Children.Add(lRow2);
+            ScrollViewer ls = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; ls.Content = _largeListPanel; Grid.SetRow(ls, 2); lg.Children.Add(ls);
+            lCard.Child = lg; _largeSubPanel.Children.Add(lCard);
+
+            // Sub 3: Duplicate files
+            _dupSubPanel = new Grid();
+            Border dCard = MakeCard(); dCard.Margin = new Thickness(0); dCard.Padding = new Thickness(10, 8, 10, 8);
+            Grid dg = new Grid();
+            dg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            dg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            dg.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            DockPanel dRow1 = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            _dupMinBox.Template = _darkComboTpl; _dupMinBox.Width = 86; _dupMinBox.Items.Add("≥ 1MB"); _dupMinBox.Items.Add("≥ 5MB"); _dupMinBox.Items.Add("≥ 20MB"); _dupMinBox.SelectedIndex = 0;
+            DockPanel.SetDock(_dupMinBox, Dock.Right); dRow1.Children.Add(_dupMinBox);
+            _dupDriveBox.Template = _darkComboTpl; _dupDriveBox.Margin = new Thickness(0, 0, 6, 0); dRow1.Children.Add(_dupDriveBox);
+            Grid.SetRow(dRow1, 0); dg.Children.Add(dRow1);
+            DockPanel dRow2 = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            _btnDupCancel = MakeButton("取消", false, (s, e) => { if (_dupCts != null) _dupCts.Cancel(); }); _btnDupCancel.IsEnabled = false; _btnDupCancel.Padding = new Thickness(10, 4, 10, 4); DockPanel.SetDock(_btnDupCancel, Dock.Right); dRow2.Children.Add(_btnDupCancel);
+            _btnDupScan = MakePrimaryButton("扫描重复文件", (s, e) => RunDupScan()); _btnDupScan.Padding = new Thickness(12, 4, 12, 4); _btnDupScan.Margin = new Thickness(0, 0, 6, 0); DockPanel.SetDock(_btnDupScan, Dock.Right); dRow2.Children.Add(_btnDupScan);
+            _dupStatText.Text = "SHA-256 精确去重"; _dupStatText.FontSize = 11.2; _dupStatText.VerticalAlignment = VerticalAlignment.Center; _dupStatText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); dRow2.Children.Add(_dupStatText);
+            Grid.SetRow(dRow2, 1); dg.Children.Add(dRow2);
+            ScrollViewer ds = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; ds.Content = _dupListPanel; Grid.SetRow(ds, 2); dg.Children.Add(ds);
+            dCard.Child = dg; _dupSubPanel.Children.Add(dCard);
+
+            host.Children.Add(_junkSubPanel); host.Children.Add(_largeSubPanel); host.Children.Add(_dupSubPanel);
+            Grid.SetRow(host, 2); g.Children.Add(host);
+            SwitchCleanSub("junk");
+            _pages["clean"] = g;
+        }
+
+        private void SwitchCleanSub(string sub)
+        {
+            _cleanSubMode = sub;
+            _junkSubPanel.Visibility = (sub == "junk") ? Visibility.Visible : Visibility.Collapsed;
+            _largeSubPanel.Visibility = (sub == "large") ? Visibility.Visible : Visibility.Collapsed;
+            _dupSubPanel.Visibility = (sub == "dup") ? Visibility.Visible : Visibility.Collapsed;
+            ApplySegStyle(_segJunkBtn, sub == "junk");
+            ApplySegStyle(_segLargeBtn, sub == "large");
+            ApplySegStyle(_segDupBtn, sub == "dup");
+            if (sub != "junk") PopulateDrivesCombo();
+        }
+
+        private void PopulateDrivesCombo()
+        {
+            if (_largeDriveBox.Items.Count > 0) return;
+            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string down = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            _largeDriveBox.Items.Add(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+            _dupDriveBox.Items.Add(down);
+            _dupDriveBox.Items.Add(docs);
+            List<DriveInfoDto> drives = _telemetry.Latest.Drives;
+            for (int i = 0; i < drives.Count; i++) { _largeDriveBox.Items.Add(drives[i].Name); _dupDriveBox.Items.Add(drives[i].Name); }
+            _largeDriveBox.SelectedIndex = 0;
+            _dupDriveBox.SelectedIndex = 0;
+        }
+
+        private void RunDupScan()
+        {
+            string root = Convert.ToString(_dupDriveBox.SelectedItem ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+            long[] mins = new long[] { 1, 5, 20 };
+            long minBytes = mins[Math.Max(0, _dupMinBox.SelectedIndex)] * 1024L * 1024L;
+            if (_dupCts != null) _dupCts.Cancel();
+            _dupCts = new CancellationTokenSource();
+            _btnDupScan.IsEnabled = false; _btnDupCancel.IsEnabled = true;
+            _dupStatText.Text = "正在比对哈希…"; _dupListPanel.Children.Clear();
+
+            _butler.ScanDuplicateFilesAsync(root, minBytes, _dupCts.Token, (seen) =>
+            {
+                Dispatcher.BeginInvoke(new Action(() => { _dupStatText.Text = string.Format("已检查 {0} 个文件…", seen); }));
+            }).ContinueWith(t =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _btnDupScan.IsEnabled = true; _btnDupCancel.IsEnabled = false;
+                    if (t.Status != TaskStatus.RanToCompletion || t.Result == null) return;
+                    DuplicateScanResultDto r = t.Result;
+                    _dupStatText.Text = string.Format("{0} · {1} 组重复 · 可省 {2}", r.Cancelled ? "已取消" : "完成", r.Groups.Count, FormatUtil.Bytes(r.TotalWastedBytes));
+                    if (r.Groups.Count == 0)
+                    {
+                        TextBlock em = new TextBlock { Text = "未发现精确重复文件。", FontSize = 11.5, Margin = new Thickness(4, 8, 4, 4) };
+                        em.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush"); _dupListPanel.Children.Add(em); return;
+                    }
+                    for (int i = 0; i < r.Groups.Count; i++)
+                    {
+                        DuplicateGroupDto grp = r.Groups[i];
+                        Border card = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 6, 2, 6) };
+                        card.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                        StackPanel gs = new StackPanel();
+                        TextBlock hd = new TextBlock { Text = string.Format("{0} ({1} 份 · 各 {2})", System.IO.Path.GetFileName(grp.Paths[0]), grp.Paths.Count, FormatUtil.Bytes(grp.FileSizeBytes)), FontSize = 11.8, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
+                        hd.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush"); gs.Children.Add(hd);
+                        for (int j = 0; j < grp.Paths.Count; j++)
+                        {
+                            string fp = grp.Paths[j];
+                            DockPanel pRow = new DockPanel { Margin = new Thickness(0, 2, 0, 1) };
+                            if (j == 0)
+                            {
+                                TextBlock keep = new TextBlock { Text = "保留", FontSize = 10, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                                keep.SetResourceReference(TextBlock.ForegroundProperty, "GoodBrush"); DockPanel.SetDock(keep, Dock.Right); pRow.Children.Add(keep);
+                            }
+                            else
+                            {
+                                Button del = MakeButton("删副本", false, (s, e) =>
+                                {
+                                    if (MessageBox.Show("将此重复副本移入回收站？\n" + fp, "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                                    string msg; if (SystemButler.TrashLargeFile(fp, out msg)) gs.Children.Remove(pRow); ShowToast(msg);
+                                });
+                                del.Padding = new Thickness(6, 1, 6, 1); del.FontSize = 10; Margin = new Thickness(6, 0, 0, 0);
+                                DockPanel.SetDock(del, Dock.Right); pRow.Children.Add(del);
+                            }
+                            TextBlock pt = new TextBlock { Text = fp, FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                            pt.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); pRow.Children.Add(pt);
+                            gs.Children.Add(pRow);
+                        }
+                        card.Child = gs; _dupListPanel.Children.Add(card);
+                    }
+                }));
+            });
+        }
+
+        // ---- PAGE 5: 实用工具箱 & 悬浮球 ----
+        private void BuildPageTools()
+        {
+            ScrollViewer sv = MakeScrollPage();
+            StackPanel sp = new StackPanel();
+            sp.Children.Add(MakePageHeader("实用工具箱", "聚合高频系统小工具、桌面加速悬浮球与自定义快捷方式"));
+
+            Border gridCard = MakeCard();
+            UniformGrid tg = new UniformGrid { Columns = 3 };
+            Tuple<string, string, string>[] tools = new Tuple<string, string, string>[]
+            {
+                Tuple.Create("screenshot", "✂", "截图工具"),
+                Tuple.Create("calc", "⊞", "计算器"),
+                Tuple.Create("notepad", "▤", "记事本"),
+                Tuple.Create("paint", "◈", "画图"),
+                Tuple.Create("record", "◉", "屏幕录屏"),
+                Tuple.Create("magnifier", "⊕", "放大镜"),
+                Tuple.Create("dns_flush", "↻", "刷新 DNS"),
+                Tuple.Create("resmon", "∿", "资源监视器"),
+                Tuple.Create("devmgmt", "⚙", "设备管理器"),
+            };
+            for (int i = 0; i < tools.Length; i++)
+            {
+                string tid = tools[i].Item1;
+                string glyph = tools[i].Item2;
+                string label = tools[i].Item3;
+                Border cell = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(6, 10, 6, 9),
+                    Margin = new Thickness(4),
+                    Cursor = Cursors.Hand,
+                };
+                cell.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
+                cell.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                cell.MouseEnter += (s, e) => cell.SetResourceReference(Border.BorderBrushProperty, "BorderStrongBrush");
+                cell.MouseLeave += (s, e) => cell.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                cell.MouseLeftButtonUp += (s, e) => { string m; ToolboxManager.RunBuiltinTool(tid, out m); ShowToast(m); };
+                StackPanel cs = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                TextBlock gi = new TextBlock { Text = glyph, FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center };
+                gi.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                TextBlock lb = new TextBlock { Text = label, FontSize = 11.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0) };
+                lb.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+                cs.Children.Add(gi); cs.Children.Add(lb); cell.Child = cs; tg.Children.Add(cell);
+            }
+            gridCard.Child = tg; sp.Children.Add(gridCard);
+
+            Border wCard = MakeCard();
+            wCard.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
+            _widgetToggleCheck.Content = "显示桌面加速悬浮球（实时显示内存圆环，点击即加速）";
+            _widgetToggleCheck.IsChecked = _cfg.ShowFloatingWidget; _widgetToggleCheck.FontSize = 12;
+            _widgetToggleCheck.SetResourceReference(CheckBox.ForegroundProperty, "TextStrongBrush");
+            _widgetToggleCheck.Checked += (s, e) => { if (!_syncingUi) SetFloatingWidgetVisible(true); };
+            _widgetToggleCheck.Unchecked += (s, e) => { if (!_syncingUi) SetFloatingWidgetVisible(false); };
+            wCard.Child = _widgetToggleCheck; sp.Children.Add(wCard);
+
+            Border scCard = MakeCard();
+            StackPanel ss = new StackPanel();
+            TextBlock st = new TextBlock { Text = "自定义快捷方式（程序路径或网址）", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
+            st.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); ss.Children.Add(st);
+            Grid addG = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            addG.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(95) });
+            addG.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            addG.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            addG.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            addG.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            StyleDarkTextBox(_scNameBox); _scNameBox.ToolTip = "名称，例如：GitHub"; Grid.SetColumn(_scNameBox, 0); addG.Children.Add(_scNameBox);
+            StyleDarkTextBox(_scTargetBox); _scTargetBox.ToolTip = "路径或网址，例如：https://github.com"; Grid.SetColumn(_scTargetBox, 2); addG.Children.Add(_scTargetBox);
+            Button addBtn = MakePrimaryButton("添加", (s, e) =>
+            {
+                string nm = (_scNameBox.Text ?? "").Trim(); string tgUrl = (_scTargetBox.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(nm) || string.IsNullOrEmpty(tgUrl)) { ShowToast("请填写名称与目标路径/网址"); return; }
+                lock (_cfg)
+                {
+                    if (_cfg.CustomShortcuts == null) _cfg.CustomShortcuts = new List<ShortcutItem>();
+                    _cfg.CustomShortcuts.Add(new ShortcutItem { Id = Guid.NewGuid().ToString("N").Substring(0, 8), Name = nm, Target = tgUrl });
+                    ConfigStore.Save(_cfg);
+                }
+                _scNameBox.Text = ""; _scTargetBox.Text = ""; RefreshCustomShortcuts(); ShowToast("已添加快捷方式：" + nm);
+            });
+            addBtn.Padding = new Thickness(10, 4, 10, 4); addBtn.FontSize = 11.5; Grid.SetColumn(addBtn, 4); addG.Children.Add(addBtn);
+            ss.Children.Add(addG); ss.Children.Add(_customShortcutsPanel); scCard.Child = ss; sp.Children.Add(scCard);
+
+            sv.Content = sp; _pages["tools"] = sv;
+        }
+
+        private void RefreshCustomShortcuts()
+        {
+            _customShortcutsPanel.Children.Clear();
+            List<ShortcutItem> list;
+            lock (_cfg) { list = _cfg.CustomShortcuts != null ? new List<ShortcutItem>(_cfg.CustomShortcuts) : new List<ShortcutItem>(); }
+            if (list.Count == 0)
+            {
+                TextBlock em = new TextBlock { Text = "可添加常用网址或本地软件，点击即可快速直达。", FontSize = 10.8 };
+                em.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush"); _customShortcutsPanel.Children.Add(em); return;
+            }
+            for (int i = 0; i < list.Count; i++)
+            {
+                ShortcutItem sc = list[i]; string idCap = sc.Id; string tgCap = sc.Target;
+                DockPanel dp = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+                Button rm = MakeButton("删", false, (s, e) => { lock (_cfg) { _cfg.CustomShortcuts.RemoveAll(x => x.Id == idCap); ConfigStore.Save(_cfg); } RefreshCustomShortcuts(); });
+                rm.Padding = new Thickness(6, 2, 6, 2); rm.FontSize = 10.5; DockPanel.SetDock(rm, Dock.Right); dp.Children.Add(rm);
+                Button op = MakeButton("打开", true, (s, e) => { string m; ToolboxManager.OpenCustomShortcut(tgCap, out m); ShowToast(m); });
+                op.Padding = new Thickness(8, 2, 8, 2); op.FontSize = 10.5; op.Margin = new Thickness(0, 0, 4, 0); DockPanel.SetDock(op, Dock.Right); dp.Children.Add(op);
+                TextBlock t = new TextBlock { Text = sc.Name + " · " + sc.Target, FontSize = 11.2, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                t.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush"); dp.Children.Add(t);
+                _customShortcutsPanel.Children.Add(dp);
+            }
+        }
+
+        // ---- PAGE 6: 互联与快传 (扫码配对 | 快传剪贴) ----
+        private void BuildPageConnect()
+        {
+            Grid g = new Grid();
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            Border segWrap = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(3), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 7) };
+            segWrap.SetResourceReference(Border.BackgroundProperty, "Surface2Brush"); segWrap.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            UniformGrid segGrid = new UniformGrid { Columns = 2 };
+            _segQrBtn = MakeButton("手机扫码配对", false, (s, e) => SwitchConnectSub("qr")); _segQrBtn.Padding = new Thickness(4, 4, 4, 4); _segQrBtn.FontSize = 12;
+            _segFilesBtn = MakeButton("快传与剪贴板", false, (s, e) => SwitchConnectSub("files")); _segFilesBtn.Padding = new Thickness(4, 4, 4, 4); _segFilesBtn.FontSize = 12;
+            segGrid.Children.Add(_segQrBtn); segGrid.Children.Add(_segFilesBtn);
+            segWrap.Child = segGrid; Grid.SetRow(segWrap, 0); g.Children.Add(segWrap);
+
+            // Sub 1: QR
+            ScrollViewer qrSv = MakeScrollPage();
+            StackPanel qStack = new StackPanel();
+            Border qrCard = MakeCard(); qrCard.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
+            StackPanel qs = new StackPanel();
+            Border qrFrame = new Border { Background = Brushes.White, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(8), Width = 172, Height = 172, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 8) };
+            qrFrame.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            RenderOptions.SetBitmapScalingMode(_qrImg, BitmapScalingMode.NearestNeighbor);
+            qrFrame.Child = _qrImg; qs.Children.Add(qrFrame);
+            _onlineWsText.FontSize = 11.2; _onlineWsText.HorizontalAlignment = HorizontalAlignment.Center; _onlineWsText.Margin = new Thickness(0, 0, 0, 6);
+            _onlineWsText.SetResourceReference(TextBlock.ForegroundProperty, "GoodBrush"); qs.Children.Add(_onlineWsText);
+            _ipCombo.Template = _darkComboTpl; _ipCombo.Margin = new Thickness(0, 0, 0, 5);
+            _ipCombo.SelectionChanged += (s, e) => { if (_syncingUi) return; LanIpOption opt = _ipCombo.SelectedItem as LanIpOption; if (opt != null) { _cfg.PreferredLanIp = opt.Ip; ConfigStore.Save(_cfg); UpdateQrDisplayOnly(); } };
+            qs.Children.Add(_ipCombo);
+            _urlText.FontSize = 11; _urlText.TextWrapping = TextWrapping.Wrap; _urlText.TextAlignment = TextAlignment.Center;
+            _urlText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush"); qs.Children.Add(_urlText);
+            StackPanel pinRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 8) };
+            TextBlock pl = new TextBlock { Text = "6 位配对码：", FontSize = 12, VerticalAlignment = VerticalAlignment.Center }; pl.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            _pinText.FontSize = 21; _pinText.FontWeight = FontWeights.Bold; _pinText.FontFamily = ThemeManager.BuildDisplayEnFont(); _pinText.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+            pinRow.Children.Add(pl); pinRow.Children.Add(_pinText); qs.Children.Add(pinRow);
+            UniformGrid qBtns = new UniformGrid { Columns = 3 };
+            Button cpBtn = MakePrimaryButton("复制链接", (s, e) => { try { Clipboard.SetText(_server.GetPairingUrl()); ShowToast("已复制配对链接"); } catch { } });
+            cpBtn.Padding = new Thickness(6, 5, 6, 5); cpBtn.FontSize = 11.2; cpBtn.Margin = new Thickness(0, 0, 3, 0);
+            Button rfBtn = MakeButton("换配对码", false, (s, e) => { _cfg.PinCode = ConfigStore.GeneratePin(); ConfigStore.Save(_cfg); UpdateQrDisplayOnly(); ShowToast("新配对码：" + _cfg.PinCode); });
+            rfBtn.Padding = new Thickness(6, 5, 6, 5); rfBtn.FontSize = 11.2; rfBtn.Margin = new Thickness(2, 0, 2, 0);
+            Button fwBtn = MakeButton("防火墙", false, (s, e) => { string msg; LanServer.AddFirewallRuleElevated(_server.Port, out msg); ShowToast(msg); });
+            fwBtn.Padding = new Thickness(6, 5, 6, 5); fwBtn.FontSize = 11.2; fwBtn.Margin = new Thickness(3, 0, 0, 0);
+            qBtns.Children.Add(cpBtn); qBtns.Children.Add(rfBtn); qBtns.Children.Add(fwBtn); qs.Children.Add(qBtns);
+            qrCard.Child = qs; qStack.Children.Add(qrCard);
+            Border dCard = MakeCard(); StackPanel ds = new StackPanel();
+            TextBlock dt = new TextBlock { Text = "已配对手机", FontSize = 12.8, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 4) }; dt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
+            ds.Children.Add(dt); ds.Children.Add(_devicesPanel); dCard.Child = ds; qStack.Children.Add(dCard);
+            Border aCard = MakeCard(); StackPanel acts = new StackPanel();
+            TextBlock at = new TextBlock { Text = "互联动态", FontSize = 12.8, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 4) }; at.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
+            acts.Children.Add(at); acts.Children.Add(_activityPanel); aCard.Child = acts; qStack.Children.Add(aCard);
+            qrSv.Content = qStack; _qrSubPanel = qrSv;
+
+            // Sub 2: Files & Clipboard
+            ScrollViewer fSv = MakeScrollPage();
+            StackPanel fStack = new StackPanel();
+            Border dropZone = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1.5), Padding = new Thickness(14), Margin = new Thickness(0, 0, 0, 9), AllowDrop = true };
+            dropZone.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush"); dropZone.SetResourceReference(Border.BorderBrushProperty, "BorderStrongBrush");
+            dropZone.DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+            dropZone.Drop += (s, e) => { string[] files = e.Data.GetData(DataFormats.FileDrop) as string[]; if (files != null) { for (int i = 0; i < files.Length; i++) _remote.AddSharedFileFromPc(files[i]); ShowToast("已共享 " + files.Length + " 个文件"); } };
+            StackPanel dz = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            TextBlock dzTitle = new TextBlock { Text = "拖拽文件至此共享给手机", FontSize = 13.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center }; dzTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+            _transferDirText.Text = _remote.TransferDir; _transferDirText.FontSize = 9.8; _transferDirText.TextTrimming = TextTrimming.CharacterEllipsis; _transferDirText.Margin = new Thickness(0, 2, 0, 7); _transferDirText.MaxWidth = 340; _transferDirText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            dz.Children.Add(dzTitle); dz.Children.Add(_transferDirText);
+            UniformGrid dzBtns = new UniformGrid { Columns = 2 };
+            Button pickBtn = MakePrimaryButton("选择文件", (s, e) => { Microsoft.Win32.OpenFileDialog dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true }; if (dlg.ShowDialog() == true) { for (int i = 0; i < dlg.FileNames.Length; i++) _remote.AddSharedFileFromPc(dlg.FileNames[i]); ShowToast("已添加 " + dlg.FileNames.Length + " 个文件"); } });
+            pickBtn.Margin = new Thickness(0, 0, 4, 0);
+            Button openDirBtn = MakeButton("接收目录", false, (s, e) => { _remote.EnsureTransferDir(); SystemButler.RevealInExplorer(_remote.TransferDir); });
+            openDirBtn.Margin = new Thickness(4, 0, 0, 0);
+            dzBtns.Children.Add(pickBtn); dzBtns.Children.Add(openDirBtn); dz.Children.Add(dzBtns); dropZone.Child = dz; fStack.Children.Add(dropZone);
+            Border listCard = MakeCard(); StackPanel ls = new StackPanel();
+            TextBlock lt = new TextBlock { Text = "共享与接收文件", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 5) }; lt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
+            ls.Children.Add(lt); ls.Children.Add(_transferListPanel); listCard.Child = ls; fStack.Children.Add(listCard);
+            Border clipCard = MakeCard(); StackPanel cs = new StackPanel();
+            TextBlock ct = new TextBlock { Text = "双向文字剪贴板", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 5) }; ct.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); cs.Children.Add(ct);
+            StyleDarkTextBox(_clipBox); _clipBox.AcceptsReturn = true; _clipBox.Height = 56; _clipBox.TextWrapping = TextWrapping.Wrap; _clipBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto; cs.Children.Add(_clipBox);
+            UniformGrid cBtns = new UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 4) };
+            Button pushBtn = MakePrimaryButton("推到手机", (s, e) => { string txt = _clipBox.Text ?? ""; if (string.IsNullOrEmpty(txt)) return; _remote.SetPcClipboardText(txt, "PC", false); ShowToast("已同步到手机"); }); pushBtn.Margin = new Thickness(0, 0, 4, 0);
+            Button readBtn = MakeButton("读取本机", false, (s, e) => { _clipBox.Text = _remote.GetPcClipboardText(); ShowToast("已读取本机剪贴板"); }); readBtn.Margin = new Thickness(4, 0, 0, 0);
+            cBtns.Children.Add(pushBtn); cBtns.Children.Add(readBtn); cs.Children.Add(cBtns); cs.Children.Add(_clipHistPanel); clipCard.Child = cs; fStack.Children.Add(clipCard);
+            fSv.Content = fStack; _filesSubPanel = fSv;
+
+            Grid host = new Grid(); host.Children.Add(_qrSubPanel); host.Children.Add(_filesSubPanel);
+            Grid.SetRow(host, 1); g.Children.Add(host);
+            SwitchConnectSub("qr");
+            _pages["connect"] = g;
+        }
+
+        private void SwitchConnectSub(string sub)
+        {
+            _connectSubMode = sub;
+            _qrSubPanel.Visibility = (sub == "qr") ? Visibility.Visible : Visibility.Collapsed;
+            _filesSubPanel.Visibility = (sub == "files") ? Visibility.Visible : Visibility.Collapsed;
+            ApplySegStyle(_segQrBtn, sub == "qr");
+            ApplySegStyle(_segFilesBtn, sub == "files");
+        }
+
+        // ---- PAGE 7: 外观与设置 ----
+        private void BuildPageSettings()
+        {
+            ScrollViewer sv = MakeScrollPage();
+            StackPanel sp = new StackPanel();
+            sp.Children.Add(MakePageHeader("外观与设置", "默认纯圣白微软蓝绿 + 马善政毛笔字体"));
+
+            Border tCard = MakeCard(); StackPanel ts = new StackPanel();
+            TextBlock tt = new TextBlock { Text = "主题配色", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) }; tt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); ts.Children.Add(tt);
+            UniformGrid tw = new UniformGrid { Columns = 2 };
+            foreach (KeyValuePair<string, ThemeManager.Palette> kv in ThemeManager.Palettes)
+            {
+                string key = kv.Key;
+                Button b = MakeButton(kv.Value.Name, false, (s, e) => { _cfg.Theme = key; ConfigStore.Save(_cfg); ReapplyTheme(); });
+                b.Tag = key; b.FontSize = 11.2; b.Padding = new Thickness(6, 5, 6, 5); b.Margin = new Thickness(0, 0, 6, 6);
+                _themeBtns.Add(b); tw.Children.Add(b);
+            }
+            ts.Children.Add(tw); tCard.Child = ts; sp.Children.Add(tCard);
+
+            Border fCard = MakeCard(); StackPanel fs = new StackPanel();
+            TextBlock ft = new TextBlock { Text = "应用字体", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) }; ft.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); fs.Children.Add(ft);
+            UniformGrid fw = new UniformGrid { Columns = 2 };
+            Tuple<string, string>[] fonts = new Tuple<string, string>[] { Tuple.Create("brush", "马善政毛笔"), Tuple.Create("xiaowei", "小魏体"), Tuple.Create("magic", "魔法宋"), Tuple.Create("song", "系统宋体") };
+            for (int i = 0; i < fonts.Length; i++)
+            {
+                string fk = fonts[i].Item1;
+                Button b = MakeButton(fonts[i].Item2, false, (s, e) => { _cfg.FontKey = fk; ConfigStore.Save(_cfg); ReapplyTheme(); });
+                b.Tag = fk; b.FontSize = 11.5; b.Padding = new Thickness(6, 5, 6, 5); b.Margin = new Thickness(0, 0, 6, 6);
+                _fontBtns.Add(b); fw.Children.Add(b);
+            }
+            fs.Children.Add(fw); fCard.Child = fs; sp.Children.Add(fCard);
+
+            Border cCard = MakeCard(); StackPanel cs = new StackPanel();
+            TextBlock ct = new TextBlock { Text = "独立字体颜色", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) }; ct.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); cs.Children.Add(ct);
+            WrapPanel cw = new WrapPanel();
+            Tuple<string, string>[] colors = new Tuple<string, string>[] { Tuple.Create("", "随主题"), Tuple.Create("#008FA0", "蓝绿"), Tuple.Create("bombarda", "圣银"), Tuple.Create("patronus", "冰蓝"), Tuple.Create("obsidian", "金晕") };
+            for (int i = 0; i < colors.Length; i++)
+            {
+                string ck = colors[i].Item1;
+                Button b = MakeButton(colors[i].Item2, false, (s, e) => { _cfg.CustomTextColor = ck; ConfigStore.Save(_cfg); ReapplyTheme(); });
+                b.Tag = ck; b.FontSize = 11; b.Padding = new Thickness(8, 4, 8, 4); b.Margin = new Thickness(0, 0, 5, 5); _colorBtns.Add(b); cw.Children.Add(b);
+            }
+            Button pickColor = MakeButton("拾色…", false, (s, e) => { Forms.ColorDialog dlg = new Forms.ColorDialog { FullOpen = true }; if (dlg.ShowDialog() == Forms.DialogResult.OK) { _cfg.CustomTextColor = string.Format("#{0:X2}{1:X2}{2:X2}", dlg.Color.R, dlg.Color.G, dlg.Color.B); ConfigStore.Save(_cfg); ReapplyTheme(); } });
+            pickColor.FontSize = 11; pickColor.Padding = new Thickness(8, 4, 8, 4); pickColor.Margin = new Thickness(0, 0, 5, 5); cw.Children.Add(pickColor);
+            cs.Children.Add(cw);
+            StackPanel swRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+            _colorSwatch.Width = 14; _colorSwatch.Height = 14; _colorSwatch.CornerRadius = new CornerRadius(3); _colorSwatch.BorderThickness = new Thickness(1);
+            _colorSwatch.SetResourceReference(Border.BorderBrushProperty, "BorderStrongBrush"); _colorSwatch.Margin = new Thickness(0, 0, 6, 0);
+            _colorStatText.FontSize = 11; _colorStatText.VerticalAlignment = VerticalAlignment.Center; _colorStatText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            swRow.Children.Add(_colorSwatch); swRow.Children.Add(_colorStatText); cs.Children.Add(swRow); cCard.Child = cs; sp.Children.Add(cCard);
+
+            Border lCard = MakeCard(); StackPanel ls = new StackPanel();
+            TextBlock lt = new TextBlock { Text = "Logo、悬浮球与托盘", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) }; lt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); ls.Children.Add(lt);
+            StackPanel lr = new StackPanel { Orientation = Orientation.Horizontal };
+            _logoPreviewImg.Width = 50; _logoPreviewImg.Height = 50; RenderOptions.SetBitmapScalingMode(_logoPreviewImg, BitmapScalingMode.HighQuality); lr.Children.Add(_logoPreviewImg);
+            StackPanel lInfo = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            _logoPathText.Text = "微软蓝绿盾徽 (下居中 yx)"; _logoPathText.FontSize = 10.8; _logoPathText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); lInfo.Children.Add(_logoPathText);
+            WrapPanel lBtns = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
+            Button chLogo = MakeButton("更换", false, (s, e) => { Microsoft.Win32.OpenFileDialog dlg = new Microsoft.Win32.OpenFileDialog { Filter = "图标或图片|*.ico;*.png;*.jpg;*.jpeg;*.bmp" }; if (dlg.ShowDialog() == true) { _cfg.CustomLogoPath = dlg.FileName; ConfigStore.Save(_cfg); ApplyLogo(_cfg.CustomLogoPath); ShowToast("已更新 Logo"); } });
+            chLogo.FontSize = 11; chLogo.Padding = new Thickness(8, 3, 8, 3); chLogo.Margin = new Thickness(0, 0, 4, 0);
+            Button rsLogo = MakeButton("恢复", false, (s, e) => { _cfg.CustomLogoPath = ""; ConfigStore.Save(_cfg); ApplyLogo(""); ShowToast("已恢复默认 Logo"); });
+            rsLogo.FontSize = 11; rsLogo.Padding = new Thickness(8, 3, 8, 3); rsLogo.Margin = new Thickness(0, 0, 4, 0);
+            Button hideTray = MakeButton("隐托盘", false, (s, e) => SetTrayHidden(true));
+            hideTray.FontSize = 11; hideTray.Padding = new Thickness(8, 3, 8, 3);
+            lBtns.Children.Add(chLogo); lBtns.Children.Add(rsLogo); lBtns.Children.Add(hideTray); lInfo.Children.Add(lBtns);
+            lr.Children.Add(lInfo); ls.Children.Add(lr);
+
+            _settingsWidgetCheck.Content = "显示桌面加速悬浮球"; _settingsWidgetCheck.IsChecked = _cfg.ShowFloatingWidget; _settingsWidgetCheck.FontSize = 11.5; _settingsWidgetCheck.Margin = new Thickness(0, 8, 0, 0);
+            _settingsWidgetCheck.SetResourceReference(CheckBox.ForegroundProperty, "TextBrush");
+            _settingsWidgetCheck.Checked += (s, e) => { if (!_syncingUi) SetFloatingWidgetVisible(true); };
+            _settingsWidgetCheck.Unchecked += (s, e) => { if (!_syncingUi) SetFloatingWidgetVisible(false); };
+            ls.Children.Add(_settingsWidgetCheck);
+            lCard.Child = ls; sp.Children.Add(lCard);
+
+            sv.Content = sp; _pages["settings"] = sv;
+        }
+
+        // ---------------- Shared Telemetry / Actions ----------------
         private void OnTelemetryUpdated(TelemetrySnapshot snap)
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                if (_widget != null && _widget.IsVisible) _widget.UpdateMetrics(snap.RamPercent);
                 if (!IsVisible || WindowState == WindowState.Minimized) return;
                 ApplyTelemetryToUi(snap);
             }));
@@ -1288,7 +1847,7 @@ namespace YxPcButler
         {
             if (d == null) return;
             string ramShort = string.Format("{0:F0}%", d.RamPercent);
-            string ramDetail = string.Format("{0:F1}/{1:F0}G", d.RamUsedBytes / 1073741824.0, d.RamTotalBytes / 1073741824.0);
+            string ramDetail = string.Format("{0:F1}G", d.RamUsedBytes / 1073741824.0);
             _pRamRing.SetValue(d.RamPercent, ramShort, ramDetail, false);
             _pCpuRing.SetValue(d.CpuPercent, string.Format("{0:F0}%", d.CpuPercent), d.CpuCores + "核", false);
             _pRamCap.SetValue(d.RamPercent, ramShort, "内存");
@@ -1312,12 +1871,12 @@ namespace YxPcButler
 
             if (_cardAppsNumRun != null && d.RunningAppCount > 0) _cardAppsNumRun.Text = d.RunningAppCount.ToString();
             if (_cardStartNumRun != null && d.TotalStartupCount > 0) _cardStartNumRun.Text = d.EnabledStartupCount.ToString();
+            if (_cardInstalledNumRun != null && d.InstalledAppCount > 0) _cardInstalledNumRun.Text = d.InstalledAppCount.ToString();
+            if (_cardPopupNumRun != null) _cardPopupNumRun.Text = d.PopupBlockedCount.ToString();
 
             DriveInfoDto sysDrive = null;
             for (int i = 0; i < d.Drives.Count; i++)
-            {
                 if (d.Drives[i].Name.StartsWith("C", StringComparison.OrdinalIgnoreCase)) { sysDrive = d.Drives[i]; break; }
-            }
             if (sysDrive == null && d.Drives.Count > 0) sysDrive = d.Drives[0];
             if (sysDrive != null)
             {
@@ -1332,35 +1891,21 @@ namespace YxPcButler
             for (int i = 0; i < d.Drives.Count; i++)
             {
                 DriveInfoDto drv = d.Drives[i];
-                Border dc = new Border
-                {
-                    CornerRadius = new CornerRadius(9),
-                    BorderThickness = new Thickness(1),
-                    Padding = new Thickness(7, 6, 7, 6),
-                    Margin = new Thickness(0, 0, 6, 6),
-                };
-                dc.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
-                dc.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                Border dc = new Border { CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1), Padding = new Thickness(7, 6, 7, 6), Margin = new Thickness(0, 0, 6, 6) };
+                dc.SetResourceReference(Border.BackgroundProperty, "Surface2Brush"); dc.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
                 StackPanel ds = new StackPanel { Orientation = Orientation.Horizontal };
-                RingGaugeControl dr = new RingGaugeControl(44, 5, 10.5);
-                dr.SetValue(drv.UsedPercent, string.Format("{0:F0}%", drv.UsedPercent), "", false);
-                ds.Children.Add(dr);
+                RingGaugeControl dr = new RingGaugeControl(44, 5, 10.5); dr.SetValue(drv.UsedPercent, string.Format("{0:F0}%", drv.UsedPercent), "", false); ds.Children.Add(dr);
                 StackPanel di = new StackPanel { Margin = new Thickness(7, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-                TextBlock dn = new TextBlock { Text = drv.Name.TrimEnd('\\'), FontSize = 12.5, FontWeight = FontWeights.Bold };
-                dn.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
-                TextBlock df = new TextBlock { Text = "余 " + FormatUtil.Bytes(drv.FreeBytes), FontSize = 10 };
-                df.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
-                di.Children.Add(dn); di.Children.Add(df);
-                ds.Children.Add(di);
-                dc.Child = ds;
-                _drivesRingPanel.Children.Add(dc);
+                TextBlock dn = new TextBlock { Text = drv.Name.TrimEnd('\\'), FontSize = 12.5, FontWeight = FontWeights.Bold }; dn.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+                TextBlock df = new TextBlock { Text = "余 " + FormatUtil.Bytes(drv.FreeBytes), FontSize = 10 }; df.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                di.Children.Add(dn); di.Children.Add(df); ds.Children.Add(di); dc.Child = ds; _drivesRingPanel.Children.Add(dc);
             }
         }
 
         private void UpdateAreaChart(Polyline line, Polygon area, double[] data)
         {
             if (data == null || data.Length < 2) return;
-            double w = 230;
+            double w = 260;
             FrameworkElement parent = line.Parent as FrameworkElement;
             if (parent != null && parent.ActualWidth > 30) w = parent.ActualWidth;
             double h = 50;
@@ -1371,37 +1916,27 @@ namespace YxPcButler
             {
                 double x = (i * w) / (data.Length - 1);
                 double y = h - 4 - (Math.Max(0, Math.Min(100, data[i])) / 100.0) * (h - 8);
-                Point pt = new Point(x, y);
-                pts.Add(pt);
-                apts.Add(pt);
+                Point pt = new Point(x, y); pts.Add(pt); apts.Add(pt);
             }
-            apts.Add(new Point(w, h));
-            line.Points = pts;
-            area.Points = apts;
+            apts.Add(new Point(w, h)); line.Points = pts; area.Points = apts;
         }
 
         private void RunHealthScan()
         {
-            _btnHealthScan.IsEnabled = false;
-            ShowToast("正在进行全面健康体检…");
+            _btnHealthScan.IsEnabled = false; ShowToast("正在进行全面健康体检…");
             _telemetry.RunHealthCheckAsync(_butler).ContinueWith(t =>
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
                     _btnHealthScan.IsEnabled = true;
-                    if (t.Status == TaskStatus.RanToCompletion && t.Result != null)
-                    {
-                        RenderHealthReport(t.Result);
-                        ShowToast("体检完成：" + t.Result.Score + " 分 (" + t.Result.Grade + ")");
-                    }
+                    if (t.Status == TaskStatus.RanToCompletion && t.Result != null) { RenderHealthReport(t.Result); ShowToast("体检完成：" + t.Result.Score + " 分"); }
                 }));
             });
         }
 
         private void RunQuickOptimize()
         {
-            _pBoostBtn.IsEnabled = false;
-            _btnHealthOpt.IsEnabled = false;
+            _pBoostBtn.IsEnabled = false; _btnHealthOpt.IsEnabled = false;
             ShowToast("正在释放空闲内存并清理过期临时文件…");
             Task.Factory.StartNew(() =>
             {
@@ -1414,8 +1949,7 @@ namespace YxPcButler
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    _pBoostBtn.IsEnabled = true;
-                    _btnHealthOpt.IsEnabled = true;
+                    _pBoostBtn.IsEnabled = true; _btnHealthOpt.IsEnabled = true;
                     if (t.Status == TaskStatus.RanToCompletion)
                     {
                         RenderHealthReport(t.Result.Item3);
@@ -1436,152 +1970,33 @@ namespace YxPcButler
                 StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 1.5, 0, 1.5) };
                 Ellipse dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 4, 6, 0), VerticalAlignment = VerticalAlignment.Top };
                 dot.SetResourceReference(Shape.FillProperty, it.Severity == "bad" ? "BadBrush" : (it.Severity == "warn" ? "WarnBrush" : "GoodBrush"));
-                row.Children.Add(dot);
-                TextBlock txt = new TextBlock { Text = it.Title + "：" + it.Detail, FontSize = 10.8, TextWrapping = TextWrapping.Wrap };
+                TextBlock txt = new TextBlock { Text = it.Title + "：" + it.Detail, FontSize = 10.6, TextWrapping = TextWrapping.Wrap };
                 txt.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-                row.Children.Add(txt);
-                _issuesPanel.Children.Add(row);
+                row.Children.Add(dot); row.Children.Add(txt); _issuesPanel.Children.Add(row);
             }
-        }
-
-        // ---- PAGE 3: 存储 / 垃圾清理与大文件 ----
-        private void BuildPageClean()
-        {
-            Grid g = new Grid();
-            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-            StackPanel head = MakePageHeader("存储与垃圾清理", "仅清理临时缓存/错误报告/纯网页缓存/回收站");
-            Grid.SetRow(head, 0);
-            g.Children.Add(head);
-
-            Border jCard = MakeCard();
-            jCard.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
-            StackPanel jOuter = new StackPanel();
-            DockPanel jTop = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-            _junkRing.Margin = new Thickness(0, 0, 10, 0);
-            DockPanel.SetDock(_junkRing, Dock.Left);
-            jTop.Children.Add(_junkRing);
-            StackPanel jListWrap = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            jListWrap.Children.Add(_junkListPanel);
-            _junkSummaryText.FontSize = 11.2;
-            _junkSummaryText.Margin = new Thickness(0, 3, 0, 0);
-            _junkSummaryText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
-            jListWrap.Children.Add(_junkSummaryText);
-            jTop.Children.Add(jListWrap);
-            jOuter.Children.Add(jTop);
-
-            UniformGrid jBtns = new UniformGrid { Columns = 2 };
-            _btnJunkScan = MakeButton("重新扫描", false, (s, e) => RunJunkScan());
-            _btnJunkScan.Margin = new Thickness(0, 0, 4, 0);
-            _btnJunkClean = MakePrimaryButton("清理勾选项", (s, e) => RunJunkClean());
-            _btnJunkClean.Margin = new Thickness(4, 0, 0, 0);
-            jBtns.Children.Add(_btnJunkScan);
-            jBtns.Children.Add(_btnJunkClean);
-            jOuter.Children.Add(jBtns);
-            jCard.Child = jOuter;
-            Grid.SetRow(jCard, 1);
-            g.Children.Add(jCard);
-
-            Border lCard = MakeCard();
-            lCard.Margin = new Thickness(0);
-            lCard.Padding = new Thickness(10, 9, 10, 9);
-            Grid lg = new Grid();
-            lg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            lg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            lg.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-            DockPanel lRow1 = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-            _largeMinBox.Template = _darkComboTpl;
-            _largeMinBox.Width = 86;
-            _largeMinBox.Items.Add("≥ 50MB");
-            _largeMinBox.Items.Add("≥ 100MB");
-            _largeMinBox.Items.Add("≥ 500MB");
-            _largeMinBox.Items.Add("≥ 1GB");
-            _largeMinBox.SelectedIndex = 1;
-            DockPanel.SetDock(_largeMinBox, Dock.Right);
-            lRow1.Children.Add(_largeMinBox);
-            _largeDriveBox.Template = _darkComboTpl;
-            _largeDriveBox.Margin = new Thickness(0, 0, 6, 0);
-            lRow1.Children.Add(_largeDriveBox);
-            Grid.SetRow(lRow1, 0);
-            lg.Children.Add(lRow1);
-
-            DockPanel lRow2 = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-            _btnLargeCancel = MakeButton("取消", false, (s, e) => { if (_largeCts != null) _largeCts.Cancel(); });
-            _btnLargeCancel.IsEnabled = false;
-            _btnLargeCancel.Padding = new Thickness(10, 4, 10, 4);
-            DockPanel.SetDock(_btnLargeCancel, Dock.Right);
-            lRow2.Children.Add(_btnLargeCancel);
-            _btnLargeScan = MakePrimaryButton("扫描大文件", (s, e) => RunLargeScan());
-            _btnLargeScan.Padding = new Thickness(12, 4, 12, 4);
-            _btnLargeScan.Margin = new Thickness(0, 0, 6, 0);
-            DockPanel.SetDock(_btnLargeScan, Dock.Right);
-            lRow2.Children.Add(_btnLargeScan);
-            _largeStatText.Text = "大文件定位";
-            _largeStatText.FontSize = 11.2;
-            _largeStatText.VerticalAlignment = VerticalAlignment.Center;
-            _largeStatText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            lRow2.Children.Add(_largeStatText);
-            Grid.SetRow(lRow2, 1);
-            lg.Children.Add(lRow2);
-
-            ScrollViewer ls = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            ls.Content = _largeListPanel;
-            Grid.SetRow(ls, 2);
-            lg.Children.Add(ls);
-            lCard.Child = lg;
-            Grid.SetRow(lCard, 2);
-            g.Children.Add(lCard);
-
-            _pages["clean"] = g;
-        }
-
-        private void PopulateDrivesCombo()
-        {
-            if (_largeDriveBox.Items.Count > 0) return;
-            _largeDriveBox.Items.Add(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-            List<DriveInfoDto> drives = _telemetry.Latest.Drives;
-            for (int i = 0; i < drives.Count; i++) _largeDriveBox.Items.Add(drives[i].Name);
-            _largeDriveBox.SelectedIndex = 0;
         }
 
         private void RunJunkScan()
         {
-            _btnJunkScan.IsEnabled = false;
-            _junkSummaryText.Text = "正在扫描…";
+            _btnJunkScan.IsEnabled = false; _junkSummaryText.Text = "正在扫描…";
             _butler.ScanJunkAsync().ContinueWith(t =>
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
                     _btnJunkScan.IsEnabled = true;
                     if (t.Status != TaskStatus.RanToCompletion) return;
-                    _junkListPanel.Children.Clear();
-                    _junkChecks.Clear();
-                    long total = 0;
+                    _junkListPanel.Children.Clear(); _junkChecks.Clear(); long total = 0;
                     foreach (JunkCategoryDto c in t.Result)
                     {
                         total += c.TotalBytes;
                         DockPanel row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
                         TextBlock sz = new TextBlock { Text = FormatUtil.Bytes(c.TotalBytes), FontSize = 11.2, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
-                        sz.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
-                        DockPanel.SetDock(sz, Dock.Right);
-                        row.Children.Add(sz);
-                        CheckBox chk = new CheckBox
-                        {
-                            Content = c.Name,
-                            IsChecked = c.DefaultChecked,
-                            FontSize = 11.5,
-                            ToolTip = c.Description,
-                        };
-                        chk.SetResourceReference(CheckBox.ForegroundProperty, "TextBrush");
-                        _junkChecks[c.Id] = chk;
-                        row.Children.Add(chk);
+                        sz.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush"); DockPanel.SetDock(sz, Dock.Right); row.Children.Add(sz);
+                        CheckBox chk = new CheckBox { Content = c.Name, IsChecked = c.DefaultChecked, FontSize = 11.5, ToolTip = c.Description };
+                        chk.SetResourceReference(CheckBox.ForegroundProperty, "TextBrush"); _junkChecks[c.Id] = chk; row.Children.Add(chk);
                         _junkListPanel.Children.Add(row);
                     }
-                    double pct = Math.Min(100, (total / (2.0 * 1073741824.0)) * 100.0);
-                    _junkRing.SetValue(pct, FormatUtil.Bytes(total), "可清理", false);
+                    _junkRing.SetValue(Math.Min(100, (total / (2.0 * 1073741824.0)) * 100.0), FormatUtil.Bytes(total), "可清理", false);
                     _junkSummaryText.Text = "共可清理：" + FormatUtil.Bytes(total);
                 }));
             });
@@ -1600,8 +2015,7 @@ namespace YxPcButler
                     if (t.Status == TaskStatus.RanToCompletion)
                     {
                         ShowToast(string.Format("清理 {0} 项，释放 {1}", t.Result.DeletedFiles, FormatUtil.Bytes(t.Result.FreedBytes)));
-                        _telemetry.TriggerMetaRefresh();
-                        RunJunkScan();
+                        _telemetry.TriggerMetaRefresh(); RunJunkScan();
                     }
                 }));
             });
@@ -1614,158 +2028,39 @@ namespace YxPcButler
             long minBytes = mins[Math.Max(0, _largeMinBox.SelectedIndex)] * 1024L * 1024L;
             if (_largeCts != null) _largeCts.Cancel();
             _largeCts = new CancellationTokenSource();
-            _btnLargeScan.IsEnabled = false;
-            _btnLargeCancel.IsEnabled = true;
-            _largeStatText.Text = "扫描中…";
-            _largeListPanel.Children.Clear();
-
+            _btnLargeScan.IsEnabled = false; _btnLargeCancel.IsEnabled = true; _largeStatText.Text = "扫描中…"; _largeListPanel.Children.Clear();
             _butler.ScanLargeFilesAsync(root, minBytes, _largeCts.Token, (dirs, files) =>
             {
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    _largeStatText.Text = string.Format("已扫描 {0} 文件…", files);
-                }));
+                Dispatcher.BeginInvoke(new Action(() => { _largeStatText.Text = string.Format("已扫描 {0} 文件…", files); }));
             }).ContinueWith(t =>
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    _btnLargeScan.IsEnabled = true;
-                    _btnLargeCancel.IsEnabled = false;
+                    _btnLargeScan.IsEnabled = true; _btnLargeCancel.IsEnabled = false;
                     if (t.Status != TaskStatus.RanToCompletion || t.Result == null) return;
                     LargeFileScanResultDto r = t.Result;
                     _largeStatText.Text = string.Format("{0} · {1} 个大文件", r.Cancelled ? "已取消" : "完成", r.Files.Count);
                     long maxSz = r.Files.Count > 0 ? Math.Max(1, r.Files[0].SizeBytes) : 1;
                     for (int i = 0; i < r.Files.Count; i++)
                     {
-                        LargeFileDto f = r.Files[i];
-                        string fp = f.Path;
+                        LargeFileDto f = r.Files[i]; string fp = f.Path;
                         Border row = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 5, 2, 5) };
                         row.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
                         DockPanel dp = new DockPanel();
-                        Button delBtn = MakeButton("删", false, (s, e) =>
-                        {
-                            if (MessageBox.Show("移入回收站？\n" + fp, "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-                            string msg;
-                            bool ok = SystemButler.TrashLargeFile(fp, out msg);
-                            ShowToast(msg);
-                            if (ok) _largeListPanel.Children.Remove(row);
-                        });
-                        delBtn.Padding = new Thickness(6, 2, 6, 2); delBtn.FontSize = 10.5;
-                        DockPanel.SetDock(delBtn, Dock.Right); dp.Children.Add(delBtn);
-
+                        Button delBtn = MakeButton("删", false, (s, e) => { if (MessageBox.Show("移入回收站？\n" + fp, "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return; string msg; bool ok = SystemButler.TrashLargeFile(fp, out msg); ShowToast(msg); if (ok) _largeListPanel.Children.Remove(row); });
+                        delBtn.Padding = new Thickness(6, 2, 6, 2); delBtn.FontSize = 10.5; DockPanel.SetDock(delBtn, Dock.Right); dp.Children.Add(delBtn);
                         Button openBtn = MakeButton("定位", false, (s, e) => SystemButler.RevealInExplorer(fp));
-                        openBtn.Padding = new Thickness(6, 2, 6, 2); openBtn.FontSize = 10.5; openBtn.Margin = new Thickness(0, 0, 3, 0);
-                        DockPanel.SetDock(openBtn, Dock.Right); dp.Children.Add(openBtn);
-
+                        openBtn.Padding = new Thickness(6, 2, 6, 2); openBtn.FontSize = 10.5; openBtn.Margin = new Thickness(0, 0, 3, 0); DockPanel.SetDock(openBtn, Dock.Right); dp.Children.Add(openBtn);
                         StackPanel info = new StackPanel();
                         DockPanel topLine = new DockPanel();
-                        TextBlock sz = new TextBlock { Text = FormatUtil.Bytes(f.SizeBytes), FontSize = 11, FontWeight = FontWeights.Bold, Margin = new Thickness(4, 0, 6, 0) };
-                        sz.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
-                        DockPanel.SetDock(sz, Dock.Right); topLine.Children.Add(sz);
-                        TextBlock nm = new TextBlock { Text = f.Name, FontSize = 11.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-                        nm.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
-                        topLine.Children.Add(nm);
-                        info.Children.Add(topLine);
-                        Border bt = new Border { Height = 3.5, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 2, 6, 1) };
-                        bt.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
-                        Border bf = new Border { Height = 3.5, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(6, 180.0 * (f.SizeBytes / (double)maxSz)) };
-                        bf.SetResourceReference(Border.BackgroundProperty, "CapsuleFillBrush");
-                        bt.Child = bf; info.Children.Add(bt);
-                        dp.Children.Add(info);
-                        row.Child = dp;
-                        _largeListPanel.Children.Add(row);
+                        TextBlock sz = new TextBlock { Text = FormatUtil.Bytes(f.SizeBytes), FontSize = 11, FontWeight = FontWeights.Bold, Margin = new Thickness(4, 0, 6, 0) }; sz.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush"); DockPanel.SetDock(sz, Dock.Right); topLine.Children.Add(sz);
+                        TextBlock nm = new TextBlock { Text = f.Name, FontSize = 11.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis }; nm.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush"); topLine.Children.Add(nm); info.Children.Add(topLine);
+                        Border bt = new Border { Height = 3.5, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 2, 6, 1) }; bt.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
+                        Border bf = new Border { Height = 3.5, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(6, 220.0 * (f.SizeBytes / (double)maxSz)) }; bf.SetResourceReference(Border.BackgroundProperty, "CapsuleFillBrush"); bt.Child = bf; info.Children.Add(bt);
+                        dp.Children.Add(info); row.Child = dp; _largeListPanel.Children.Add(row);
                     }
                 }));
             });
-        }
-
-        // ---- PAGE 4: 手机扫码互联 (Stacked Phone Card Layout!) ----
-        private void BuildPageConnect()
-        {
-            ScrollViewer sv = MakeScrollPage();
-            StackPanel sp = new StackPanel();
-            sp.Children.Add(MakePageHeader("手机扫码互联 (PWA)", "同一 Wi-Fi / 热点下扫码即开，可添加到主屏幕"));
-
-            Border qrCard = MakeCard();
-            qrCard.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
-            StackPanel qs = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
-
-            Border qrFrame = new Border
-            {
-                Background = Brushes.White,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(8),
-                Width = 176,
-                Height = 176,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 2, 0, 10),
-            };
-            qrFrame.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-            RenderOptions.SetBitmapScalingMode(_qrImg, BitmapScalingMode.NearestNeighbor);
-            qrFrame.Child = _qrImg;
-            qs.Children.Add(qrFrame);
-
-            _onlineWsText.FontSize = 11.2;
-            _onlineWsText.HorizontalAlignment = HorizontalAlignment.Center;
-            _onlineWsText.Margin = new Thickness(0, 0, 0, 8);
-            _onlineWsText.SetResourceReference(TextBlock.ForegroundProperty, "GoodBrush");
-            qs.Children.Add(_onlineWsText);
-
-            _ipCombo.Template = _darkComboTpl;
-            _ipCombo.Margin = new Thickness(0, 0, 0, 6);
-            _ipCombo.SelectionChanged += (s, e) =>
-            {
-                if (_syncingUi) return;
-                LanIpOption opt = _ipCombo.SelectedItem as LanIpOption;
-                if (opt != null) { _cfg.PreferredLanIp = opt.Ip; ConfigStore.Save(_cfg); UpdateQrDisplayOnly(); }
-            };
-            qs.Children.Add(_ipCombo);
-
-            _urlText.FontSize = 11;
-            _urlText.TextWrapping = TextWrapping.Wrap;
-            _urlText.TextAlignment = TextAlignment.Center;
-            _urlText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
-            qs.Children.Add(_urlText);
-
-            StackPanel pinRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 10) };
-            TextBlock pl = new TextBlock { Text = "6 位配对码：", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-            pl.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            _pinText.FontSize = 22;
-            _pinText.FontWeight = FontWeights.Bold;
-            _pinText.FontFamily = ThemeManager.BuildDisplayEnFont();
-            _pinText.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
-            pinRow.Children.Add(pl); pinRow.Children.Add(_pinText);
-            qs.Children.Add(pinRow);
-
-            UniformGrid qBtns = new UniformGrid { Columns = 3 };
-            Button cpBtn = MakePrimaryButton("复制链接", (s, e) => { try { Clipboard.SetText(_server.GetPairingUrl()); ShowToast("已复制配对链接"); } catch { } });
-            cpBtn.Padding = new Thickness(6, 6, 6, 6); cpBtn.FontSize = 11.5; cpBtn.Margin = new Thickness(0, 0, 4, 0);
-            Button rfBtn = MakeButton("换配对码", false, (s, e) => { _cfg.PinCode = ConfigStore.GeneratePin(); ConfigStore.Save(_cfg); UpdateQrDisplayOnly(); ShowToast("新配对码：" + _cfg.PinCode); });
-            rfBtn.Padding = new Thickness(6, 6, 6, 6); rfBtn.FontSize = 11.5; rfBtn.Margin = new Thickness(2, 0, 2, 0);
-            Button fwBtn = MakeButton("防火墙", false, (s, e) => { string msg; LanServer.AddFirewallRuleElevated(_server.Port, out msg); ShowToast(msg); });
-            fwBtn.Padding = new Thickness(6, 6, 6, 6); fwBtn.FontSize = 11.5; fwBtn.Margin = new Thickness(4, 0, 0, 0);
-            qBtns.Children.Add(cpBtn); qBtns.Children.Add(rfBtn); qBtns.Children.Add(fwBtn);
-            qs.Children.Add(qBtns);
-            qrCard.Child = qs;
-            sp.Children.Add(qrCard);
-
-            Border dCard = MakeCard();
-            StackPanel ds = new StackPanel();
-            TextBlock dt = new TextBlock { Text = "已配对手机设备", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 5) };
-            dt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
-            ds.Children.Add(dt); ds.Children.Add(_devicesPanel);
-            dCard.Child = ds; sp.Children.Add(dCard);
-
-            Border aCard = MakeCard();
-            StackPanel acts = new StackPanel();
-            TextBlock at = new TextBlock { Text = "远程互联动态", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 5) };
-            at.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
-            acts.Children.Add(at); acts.Children.Add(_activityPanel);
-            aCard.Child = acts; sp.Children.Add(aCard);
-
-            sv.Content = sp;
-            _pages["connect"] = sv;
         }
 
         private void RefreshQrAndNetwork()
@@ -1773,23 +2068,18 @@ namespace YxPcButler
             _syncingUi = true;
             try
             {
-                List<LanIpOption> ips = LanServer.GetLanIps();
-                _ipCombo.Items.Clear();
-                string targetIp = _server.GetPreferredLanIp();
-                int sel = 0;
+                List<LanIpOption> ips = LanServer.GetLanIps(); _ipCombo.Items.Clear();
+                string targetIp = _server.GetPreferredLanIp(); int sel = 0;
                 for (int i = 0; i < ips.Count; i++) { _ipCombo.Items.Add(ips[i]); if (ips[i].Ip == targetIp) sel = i; }
                 _ipCombo.SelectedIndex = sel;
             }
             finally { _syncingUi = false; }
-            UpdateQrDisplayOnly();
-            UpdateWsCountText();
+            UpdateQrDisplayOnly(); UpdateWsCountText();
         }
 
         private void UpdateQrDisplayOnly()
         {
-            string url = _server.GetPairingUrl();
-            _urlText.Text = url;
-            _pinText.Text = _cfg.PinCode;
+            string url = _server.GetPairingUrl(); _urlText.Text = url; _pinText.Text = _cfg.PinCode;
             try { _qrImg.Source = QrEncoder.RenderBitmapSource(url, 8, 3); } catch { }
         }
 
@@ -1800,27 +2090,16 @@ namespace YxPcButler
 
         private void RefreshDevicesList()
         {
-            _devicesPanel.Children.Clear();
-            List<PairedDevice> devs;
+            _devicesPanel.Children.Clear(); List<PairedDevice> devs;
             lock (_cfg) { devs = new List<PairedDevice>(_cfg.PairedDevices); }
-            if (devs.Count == 0)
-            {
-                TextBlock empty = new TextBlock { Text = "暂无已配对手机。", FontSize = 11.2 };
-                empty.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-                _devicesPanel.Children.Add(empty);
-                return;
-            }
+            if (devs.Count == 0) { TextBlock empty = new TextBlock { Text = "暂无已配对手机。", FontSize = 11.2 }; empty.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush"); _devicesPanel.Children.Add(empty); return; }
             for (int i = devs.Count - 1; i >= 0; i--)
             {
-                PairedDevice dev = devs[i];
-                string tok = dev.Token;
+                PairedDevice dev = devs[i]; string tok = dev.Token;
                 DockPanel dp = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
                 Button rm = MakeButton("移除", false, (s, e) => { lock (_cfg) { _cfg.PairedDevices.RemoveAll(x => x.Token == tok); ConfigStore.Save(_cfg); } RefreshDevicesList(); ShowToast("已移除设备"); });
-                rm.Padding = new Thickness(7, 2, 7, 2); rm.FontSize = 10.5;
-                DockPanel.SetDock(rm, Dock.Right); dp.Children.Add(rm);
-                TextBlock txt = new TextBlock { Text = string.Format("{0} · {1}", dev.DeviceName, dev.Ip), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
-                txt.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-                dp.Children.Add(txt);
+                rm.Padding = new Thickness(7, 2, 7, 2); rm.FontSize = 10.5; DockPanel.SetDock(rm, Dock.Right); dp.Children.Add(rm);
+                TextBlock txt = new TextBlock { Text = string.Format("{0} · {1}", dev.DeviceName, dev.Ip), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center }; txt.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush"); dp.Children.Add(txt);
                 _devicesPanel.Children.Add(dp);
             }
         }
@@ -1829,276 +2108,54 @@ namespace YxPcButler
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                _activityLog.Insert(0, line);
-                if (_activityLog.Count > 10) _activityLog.RemoveRange(10, _activityLog.Count - 10);
+                _activityLog.Insert(0, line); if (_activityLog.Count > 10) _activityLog.RemoveRange(10, _activityLog.Count - 10);
                 _activityPanel.Children.Clear();
-                for (int i = 0; i < _activityLog.Count; i++)
-                {
-                    TextBlock t = new TextBlock { Text = _activityLog[i], FontSize = 10.8, Margin = new Thickness(0, 1, 0, 1) };
-                    t.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-                    _activityPanel.Children.Add(t);
-                }
+                for (int i = 0; i < _activityLog.Count; i++) { TextBlock t = new TextBlock { Text = _activityLog[i], FontSize = 10.8, Margin = new Thickness(0, 1, 0, 1) }; t.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); _activityPanel.Children.Add(t); }
             }));
-        }
-
-        // ---- PAGE 5: 快传与剪贴板 ----
-        private void BuildPageFiles()
-        {
-            ScrollViewer sv = MakeScrollPage();
-            StackPanel sp = new StackPanel();
-            sp.Children.Add(MakePageHeader("快传与剪贴板", "拖拽文件发往手机，接收保存于 transfers 目录"));
-
-            Border dropZone = new Border
-            {
-                CornerRadius = new CornerRadius(12),
-                BorderThickness = new Thickness(1.5),
-                Padding = new Thickness(14),
-                Margin = new Thickness(0, 0, 0, 10),
-                AllowDrop = true,
-            };
-            dropZone.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
-            dropZone.SetResourceReference(Border.BorderBrushProperty, "BorderStrongBrush");
-            dropZone.DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
-            dropZone.Drop += (s, e) =>
-            {
-                string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
-                if (files != null && files.Length > 0) { for (int i = 0; i < files.Length; i++) _remote.AddSharedFileFromPc(files[i]); ShowToast("已共享 " + files.Length + " 个文件"); }
-            };
-            StackPanel dz = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-            TextBlock dzTitle = new TextBlock { Text = "拖拽文件至此共享给手机", FontSize = 13.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center };
-            dzTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
-            dz.Children.Add(dzTitle);
-            _transferDirText.Text = _remote.TransferDir;
-            _transferDirText.FontSize = 9.8; _transferDirText.TextTrimming = TextTrimming.CharacterEllipsis;
-            _transferDirText.Margin = new Thickness(0, 2, 0, 8); _transferDirText.MaxWidth = 290;
-            _transferDirText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            dz.Children.Add(_transferDirText);
-            UniformGrid dzBtns = new UniformGrid { Columns = 2 };
-            Button pickBtn = MakePrimaryButton("选择文件", (s, e) =>
-            {
-                Microsoft.Win32.OpenFileDialog dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true };
-                if (dlg.ShowDialog() == true) { for (int i = 0; i < dlg.FileNames.Length; i++) _remote.AddSharedFileFromPc(dlg.FileNames[i]); ShowToast("已添加 " + dlg.FileNames.Length + " 个文件"); }
-            });
-            pickBtn.Margin = new Thickness(0, 0, 4, 0);
-            Button openDirBtn = MakeButton("接收目录", false, (s, e) => { _remote.EnsureTransferDir(); SystemButler.RevealInExplorer(_remote.TransferDir); });
-            openDirBtn.Margin = new Thickness(4, 0, 0, 0);
-            dzBtns.Children.Add(pickBtn); dzBtns.Children.Add(openDirBtn);
-            dz.Children.Add(dzBtns);
-            dropZone.Child = dz;
-            sp.Children.Add(dropZone);
-
-            Border listCard = MakeCard();
-            StackPanel ls = new StackPanel();
-            TextBlock lt = new TextBlock { Text = "共享与接收文件", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 5) };
-            lt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
-            ls.Children.Add(lt); ls.Children.Add(_transferListPanel);
-            listCard.Child = ls; sp.Children.Add(listCard);
-
-            Border clipCard = MakeCard();
-            StackPanel cs = new StackPanel();
-            TextBlock ct = new TextBlock { Text = "双向文字剪贴板", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 5) };
-            ct.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
-            cs.Children.Add(ct);
-            StyleDarkTextBox(_clipBox);
-            _clipBox.AcceptsReturn = true; _clipBox.Height = 56; _clipBox.TextWrapping = TextWrapping.Wrap;
-            _clipBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            cs.Children.Add(_clipBox);
-            UniformGrid cBtns = new UniformGrid { Columns = 2, Margin = new Thickness(0, 7, 0, 5) };
-            Button pushBtn = MakePrimaryButton("推到手机", (s, e) => { string txt = _clipBox.Text ?? ""; if (string.IsNullOrEmpty(txt)) return; _remote.SetPcClipboardText(txt, "PC", false); ShowToast("已同步到手机"); });
-            pushBtn.Margin = new Thickness(0, 0, 4, 0);
-            Button readBtn = MakeButton("读取本机", false, (s, e) => { _clipBox.Text = _remote.GetPcClipboardText(); ShowToast("已读取本机剪贴板"); });
-            readBtn.Margin = new Thickness(4, 0, 0, 0);
-            cBtns.Children.Add(pushBtn); cBtns.Children.Add(readBtn);
-            cs.Children.Add(cBtns); cs.Children.Add(_clipHistPanel);
-            clipCard.Child = cs; sp.Children.Add(clipCard);
-
-            sv.Content = sp;
-            _pages["files"] = sv;
         }
 
         private void RefreshTransferList()
         {
-            List<TransferFileDto> files = _remote.GetFiles();
-            _transferListPanel.Children.Clear();
-            if (files.Count == 0)
-            {
-                TextBlock empty = new TextBlock { Text = "暂无共享或接收的文件。", FontSize = 11.2 };
-                empty.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-                _transferListPanel.Children.Add(empty);
-                return;
-            }
+            List<TransferFileDto> files = _remote.GetFiles(); _transferListPanel.Children.Clear();
+            if (files.Count == 0) { TextBlock empty = new TextBlock { Text = "暂无共享或接收的文件。", FontSize = 11.2 }; empty.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush"); _transferListPanel.Children.Add(empty); return; }
             for (int i = 0; i < files.Count; i++)
             {
-                TransferFileDto f = files[i];
-                string id = f.Id; string full = f.FullPath;
-                Border row = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 5, 2, 5) };
-                row.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                TransferFileDto f = files[i]; string id = f.Id; string full = f.FullPath;
+                Border row = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 5, 2, 5) }; row.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
                 DockPanel dp = new DockPanel();
-                Button del = MakeButton("删", false, (s, e) => { string m; _remote.DeleteTransferFile(id, out m); ShowToast(m); });
-                del.Padding = new Thickness(6, 2, 6, 2); del.FontSize = 10.5;
-                DockPanel.SetDock(del, Dock.Right); dp.Children.Add(del);
-                Button rev = MakeButton("定位", false, (s, e) => SystemButler.RevealInExplorer(full));
-                rev.Padding = new Thickness(6, 2, 6, 2); rev.FontSize = 10.5; rev.Margin = new Thickness(0, 0, 3, 0);
-                DockPanel.SetDock(rev, Dock.Right); dp.Children.Add(rev);
+                Button del = MakeButton("删", false, (s, e) => { string m; _remote.DeleteTransferFile(id, out m); ShowToast(m); }); del.Padding = new Thickness(6, 2, 6, 2); del.FontSize = 10.5; DockPanel.SetDock(del, Dock.Right); dp.Children.Add(del);
+                Button rev = MakeButton("定位", false, (s, e) => SystemButler.RevealInExplorer(full)); rev.Padding = new Thickness(6, 2, 6, 2); rev.FontSize = 10.5; rev.Margin = new Thickness(0, 0, 3, 0); DockPanel.SetDock(rev, Dock.Right); dp.Children.Add(rev);
                 StackPanel info = new StackPanel();
-                TextBlock nm = new TextBlock { Text = f.Name, FontSize = 11.8, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-                nm.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
-                TextBlock sb = new TextBlock { Text = string.Format("{0} · {1}", FormatUtil.Bytes(f.SizeBytes), f.Direction == "pc_to_phone" ? "电脑→手机" : "手机→电脑"), FontSize = 10 };
-                sb.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-                info.Children.Add(nm); info.Children.Add(sb);
-                dp.Children.Add(info);
-                row.Child = dp;
-                _transferListPanel.Children.Add(row);
+                TextBlock nm = new TextBlock { Text = f.Name, FontSize = 11.8, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis }; nm.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+                TextBlock sb = new TextBlock { Text = string.Format("{0} · {1}", FormatUtil.Bytes(f.SizeBytes), f.Direction == "pc_to_phone" ? "电脑→手机" : "手机→电脑"), FontSize = 10 }; sb.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+                info.Children.Add(nm); info.Children.Add(sb); dp.Children.Add(info); row.Child = dp; _transferListPanel.Children.Add(row);
             }
         }
 
         private void RefreshClipboardHistory()
         {
-            List<ClipboardItemDto> list = _remote.GetClipboardHistory();
-            _clipHistPanel.Children.Clear();
+            List<ClipboardItemDto> list = _remote.GetClipboardHistory(); _clipHistPanel.Children.Clear();
             for (int i = 0; i < Math.Min(5, list.Count); i++)
             {
                 ClipboardItemDto it = list[i];
                 TextBlock t = new TextBlock { Text = string.Format("[{0}] {1}", it.Source, it.Text.Replace("\r", " ").Replace("\n", " ")), FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 1) };
-                t.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-                _clipHistPanel.Children.Add(t);
+                t.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); _clipHistPanel.Children.Add(t);
             }
-        }
-
-        // ---- PAGE 6: 外观与设置 ----
-        private void BuildPageSettings()
-        {
-            ScrollViewer sv = MakeScrollPage();
-            StackPanel sp = new StackPanel();
-            sp.Children.Add(MakePageHeader("外观与设置", "默认纯圣白微软蓝绿 + 马善政毛笔字体"));
-
-            Border tCard = MakeCard();
-            StackPanel ts = new StackPanel();
-            TextBlock tt = new TextBlock { Text = "主题配色", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
-            tt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
-            ts.Children.Add(tt);
-            UniformGrid tw = new UniformGrid { Columns = 2 };
-            foreach (KeyValuePair<string, ThemeManager.Palette> kv in ThemeManager.Palettes)
-            {
-                string key = kv.Key;
-                Button b = MakeButton(kv.Value.Name, false, (s, e) => { _cfg.Theme = key; ConfigStore.Save(_cfg); ReapplyTheme(); });
-                b.Tag = key; b.FontSize = 11.2; b.Padding = new Thickness(6, 5, 6, 5); b.Margin = new Thickness(0, 0, 6, 6);
-                _themeBtns.Add(b); tw.Children.Add(b);
-            }
-            ts.Children.Add(tw); tCard.Child = ts; sp.Children.Add(tCard);
-
-            Border fCard = MakeCard();
-            StackPanel fs = new StackPanel();
-            TextBlock ft = new TextBlock { Text = "应用字体", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
-            ft.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
-            fs.Children.Add(ft);
-            UniformGrid fw = new UniformGrid { Columns = 2 };
-            Tuple<string, string>[] fonts = new Tuple<string, string>[]
-            {
-                Tuple.Create("brush", "马善政毛笔"),
-                Tuple.Create("xiaowei", "小魏体"),
-                Tuple.Create("magic", "魔法宋"),
-                Tuple.Create("song", "系统宋体"),
-            };
-            for (int i = 0; i < fonts.Length; i++)
-            {
-                string fk = fonts[i].Item1;
-                Button b = MakeButton(fonts[i].Item2, false, (s, e) => { _cfg.FontKey = fk; ConfigStore.Save(_cfg); ReapplyTheme(); });
-                b.Tag = fk; b.FontSize = 11.5; b.Padding = new Thickness(6, 5, 6, 5); b.Margin = new Thickness(0, 0, 6, 6);
-                _fontBtns.Add(b); fw.Children.Add(b);
-            }
-            fs.Children.Add(fw); fCard.Child = fs; sp.Children.Add(fCard);
-
-            Border cCard = MakeCard();
-            StackPanel cs = new StackPanel();
-            TextBlock ct = new TextBlock { Text = "独立字体颜色", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
-            ct.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
-            cs.Children.Add(ct);
-            WrapPanel cw = new WrapPanel();
-            Tuple<string, string>[] colors = new Tuple<string, string>[]
-            {
-                Tuple.Create("", "随主题"),
-                Tuple.Create("#008FA0", "蓝绿"),
-                Tuple.Create("bombarda", "圣银"),
-                Tuple.Create("patronus", "冰蓝"),
-                Tuple.Create("obsidian", "金晕"),
-            };
-            for (int i = 0; i < colors.Length; i++)
-            {
-                string ck = colors[i].Item1;
-                Button b = MakeButton(colors[i].Item2, false, (s, e) => { _cfg.CustomTextColor = ck; ConfigStore.Save(_cfg); ReapplyTheme(); });
-                b.Tag = ck; b.FontSize = 11; b.Padding = new Thickness(8, 4, 8, 4); b.Margin = new Thickness(0, 0, 5, 5);
-                _colorBtns.Add(b); cw.Children.Add(b);
-            }
-            Button pickColor = MakeButton("拾色…", false, (s, e) =>
-            {
-                Forms.ColorDialog dlg = new Forms.ColorDialog { FullOpen = true };
-                if (dlg.ShowDialog() == Forms.DialogResult.OK) { _cfg.CustomTextColor = string.Format("#{0:X2}{1:X2}{2:X2}", dlg.Color.R, dlg.Color.G, dlg.Color.B); ConfigStore.Save(_cfg); ReapplyTheme(); }
-            });
-            pickColor.FontSize = 11; pickColor.Padding = new Thickness(8, 4, 8, 4); pickColor.Margin = new Thickness(0, 0, 5, 5);
-            cw.Children.Add(pickColor);
-            cs.Children.Add(cw);
-            StackPanel swRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
-            _colorSwatch.Width = 14; _colorSwatch.Height = 14; _colorSwatch.CornerRadius = new CornerRadius(3);
-            _colorSwatch.BorderThickness = new Thickness(1);
-            _colorSwatch.SetResourceReference(Border.BorderBrushProperty, "BorderStrongBrush");
-            _colorSwatch.Margin = new Thickness(0, 0, 6, 0);
-            _colorStatText.FontSize = 11; _colorStatText.VerticalAlignment = VerticalAlignment.Center;
-            _colorStatText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            swRow.Children.Add(_colorSwatch); swRow.Children.Add(_colorStatText);
-            cs.Children.Add(swRow); cCard.Child = cs; sp.Children.Add(cCard);
-
-            Border lCard = MakeCard();
-            StackPanel ls = new StackPanel();
-            TextBlock lt = new TextBlock { Text = "Logo 与托盘", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
-            lt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
-            ls.Children.Add(lt);
-            StackPanel lr = new StackPanel { Orientation = Orientation.Horizontal };
-            _logoPreviewImg.Width = 52; _logoPreviewImg.Height = 52;
-            RenderOptions.SetBitmapScalingMode(_logoPreviewImg, BitmapScalingMode.HighQuality);
-            lr.Children.Add(_logoPreviewImg);
-            StackPanel lInfo = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            _logoPathText.Text = "微软蓝绿盾徽 (下居中 yx)";
-            _logoPathText.FontSize = 10.8;
-            _logoPathText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            lInfo.Children.Add(_logoPathText);
-            WrapPanel lBtns = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
-            Button chLogo = MakeButton("更换", false, (s, e) =>
-            {
-                Microsoft.Win32.OpenFileDialog dlg = new Microsoft.Win32.OpenFileDialog { Filter = "图标或图片|*.ico;*.png;*.jpg;*.jpeg;*.bmp" };
-                if (dlg.ShowDialog() == true) { _cfg.CustomLogoPath = dlg.FileName; ConfigStore.Save(_cfg); ApplyLogo(_cfg.CustomLogoPath); ShowToast("已更新 Logo"); }
-            });
-            chLogo.FontSize = 11; chLogo.Padding = new Thickness(8, 3, 8, 3); chLogo.Margin = new Thickness(0, 0, 4, 0);
-            Button rsLogo = MakeButton("恢复", false, (s, e) => { _cfg.CustomLogoPath = ""; ConfigStore.Save(_cfg); ApplyLogo(""); ShowToast("已恢复默认 Logo"); });
-            rsLogo.FontSize = 11; rsLogo.Padding = new Thickness(8, 3, 8, 3); rsLogo.Margin = new Thickness(0, 0, 4, 0);
-            Button hideTray = MakeButton("隐托盘", false, (s, e) => SetTrayHidden(true));
-            hideTray.FontSize = 11; hideTray.Padding = new Thickness(8, 3, 8, 3);
-            lBtns.Children.Add(chLogo); lBtns.Children.Add(rsLogo); lBtns.Children.Add(hideTray);
-            lInfo.Children.Add(lBtns);
-            lr.Children.Add(lInfo); ls.Children.Add(lr); lCard.Child = ls; sp.Children.Add(lCard);
-
-            sv.Content = sp;
-            _pages["settings"] = sv;
         }
 
         private void ReapplyTheme()
         {
             ThemeManager.Apply(Resources, _cfg.Theme, _cfg.FontKey, _cfg.CustomTextColor);
             _yxWatermark.SetThemeAndFont(_cfg.Theme, _cfg.FontKey, _cfg.CustomTextColor);
-            SyncAppearanceButtons();
-            SwitchPage(_activePage);
-            SwitchProcSub(_procSubMode);
-            ApplyTelemetryToUi(_telemetry.Latest);
+            if (_widget != null) _widget.ApplyPalette(ThemeManager.GetPalette(_cfg.Theme));
+            SyncAppearanceButtons(); SwitchPage(_activePage); SwitchProcSub(_procSubMode); ApplyTelemetryToUi(_telemetry.Latest);
         }
 
         private void SyncAppearanceButtons()
         {
-            for (int i = 0; i < _themeBtns.Count; i++)
-                _themeBtns[i].SetResourceReference(Button.BorderBrushProperty, Convert.ToString(_themeBtns[i].Tag) == _cfg.Theme ? "BorderStrongBrush" : "BorderBrush");
-            for (int i = 0; i < _fontBtns.Count; i++)
-                _fontBtns[i].SetResourceReference(Button.BorderBrushProperty, Convert.ToString(_fontBtns[i].Tag) == _cfg.FontKey ? "BorderStrongBrush" : "BorderBrush");
-            for (int i = 0; i < _colorBtns.Count; i++)
-                _colorBtns[i].SetResourceReference(Button.BorderBrushProperty, Convert.ToString(_colorBtns[i].Tag) == (_cfg.CustomTextColor ?? "") ? "BorderStrongBrush" : "BorderBrush");
+            for (int i = 0; i < _themeBtns.Count; i++) _themeBtns[i].SetResourceReference(Button.BorderBrushProperty, Convert.ToString(_themeBtns[i].Tag) == _cfg.Theme ? "BorderStrongBrush" : "BorderBrush");
+            for (int i = 0; i < _fontBtns.Count; i++) _fontBtns[i].SetResourceReference(Button.BorderBrushProperty, Convert.ToString(_fontBtns[i].Tag) == _cfg.FontKey ? "BorderStrongBrush" : "BorderBrush");
+            for (int i = 0; i < _colorBtns.Count; i++) _colorBtns[i].SetResourceReference(Button.BorderBrushProperty, Convert.ToString(_colorBtns[i].Tag) == (_cfg.CustomTextColor ?? "") ? "BorderStrongBrush" : "BorderBrush");
             _colorSwatch.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
             _colorStatText.Text = string.IsNullOrEmpty(_cfg.CustomTextColor) ? "当前字色：跟随主题" : ("当前字色：" + _cfg.CustomTextColor);
         }
@@ -2109,36 +2166,21 @@ namespace YxPcButler
             Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
             menu.Items.Add("打开主面板", null, (s, e) => Dispatcher.BeginInvoke(new Action(ShowPanel)));
             menu.Items.Add("手机扫码互联", null, (s, e) => Dispatcher.BeginInvoke(new Action(ShowPairingPage)));
-            menu.Items.Add("一键释放内存", null, (s, e) =>
-            {
-                long freed = Win32.OptimizeSystemMemory();
-                Dispatcher.BeginInvoke(new Action(() => ShowToast("已释放内存 " + FormatUtil.Bytes(freed))));
-            });
+            menu.Items.Add("显示/隐藏悬浮球", null, (s, e) => Dispatcher.BeginInvoke(new Action(() => SetFloatingWidgetVisible(!_cfg.ShowFloatingWidget))));
+            menu.Items.Add("一键释放内存", null, (s, e) => { long freed = Win32.OptimizeSystemMemory(); Dispatcher.BeginInvoke(new Action(() => ShowToast("已释放内存 " + FormatUtil.Bytes(freed)))); });
             menu.Items.Add("立即锁定屏幕", null, (s, e) => Win32.LockWorkStation());
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add("隐藏托盘图标", null, (s, e) => Dispatcher.BeginInvoke(new Action(() => SetTrayHidden(true))));
             menu.Items.Add("退出云霄管家", null, (s, e) => Dispatcher.BeginInvoke(new Action(QuitApp)));
 
-            Forms.NotifyIcon ni = new Forms.NotifyIcon
-            {
-                Text = "云霄电脑管家 v" + AppVersion,
-                ContextMenuStrip = menu,
-                Visible = !_cfg.TrayHidden,
-            };
-            ni.Click += (s, e) =>
-            {
-                Forms.MouseEventArgs me = e as Forms.MouseEventArgs;
-                if (me != null && me.Button == Forms.MouseButtons.Left)
-                    Dispatcher.BeginInvoke(new Action(ShowPanel));
-            };
+            Forms.NotifyIcon ni = new Forms.NotifyIcon { Text = "云霄电脑管家 v" + AppVersion, ContextMenuStrip = menu, Visible = !_cfg.TrayHidden };
+            ni.Click += (s, e) => { Forms.MouseEventArgs me = e as Forms.MouseEventArgs; if (me != null && me.Button == Forms.MouseButtons.Left) Dispatcher.BeginInvoke(new Action(ShowPanel)); };
             return ni;
         }
 
         private void SetTrayHidden(bool hidden)
         {
-            _cfg.TrayHidden = hidden;
-            ConfigStore.Save(_cfg);
-            _tray.Visible = !hidden;
+            _cfg.TrayHidden = hidden; ConfigStore.Save(_cfg); _tray.Visible = !hidden;
             if (_restoreTrayBtn != null) _restoreTrayBtn.Visibility = hidden ? Visibility.Visible : Visibility.Collapsed;
             ShowToast(hidden ? "已隐藏托盘图标，双击桌面快捷方式重开。" : "已恢复托盘图标。");
         }
@@ -2146,7 +2188,9 @@ namespace YxPcButler
         private void QuitApp()
         {
             _isQuitting = true;
+            try { if (_widget != null) _widget.Close(); } catch { }
             try { _tray.Visible = false; _tray.Dispose(); } catch { }
+            try { _protection.Dispose(); } catch { }
             try { _server.Dispose(); } catch { }
             try { _telemetry.Dispose(); } catch { }
             Application.Current.Shutdown();
@@ -2157,12 +2201,7 @@ namespace YxPcButler
             BitmapSource bmp = null;
             if (!string.IsNullOrEmpty(customPath) && File.Exists(customPath))
             {
-                try
-                {
-                    BitmapImage bi = new BitmapImage();
-                    bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.UriSource = new Uri(customPath); bi.EndInit(); bi.Freeze();
-                    bmp = bi; _logoPathText.Text = customPath;
-                }
+                try { BitmapImage bi = new BitmapImage(); bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.UriSource = new Uri(customPath); bi.EndInit(); bi.Freeze(); bmp = bi; _logoPathText.Text = customPath; }
                 catch { bmp = null; }
             }
             if (bmp == null)
@@ -2171,36 +2210,20 @@ namespace YxPcButler
                 {
                     using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png"))
                     {
-                        if (s != null)
-                        {
-                            BitmapImage bi = new BitmapImage();
-                            bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.StreamSource = s; bi.EndInit(); bi.Freeze();
-                            bmp = bi;
-                        }
+                        if (s != null) { BitmapImage bi = new BitmapImage(); bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.StreamSource = s; bi.EndInit(); bi.Freeze(); bmp = bi; }
                     }
                 }
                 catch { }
                 _logoPathText.Text = "微软蓝绿盾徽 (下居中 yx)";
             }
-
-            if (bmp != null)
-            {
-                _titleLogoImg.Source = bmp;
-                _brandImg.Source = bmp;
-                _logoPreviewImg.Source = bmp;
-                _ownLogoImg.Source = bmp;
-                Icon = bmp;
-            }
-
+            if (bmp != null) { _titleLogoImg.Source = bmp; _brandImg.Source = bmp; _logoPreviewImg.Source = bmp; _ownLogoImg.Source = bmp; Icon = bmp; }
             try
             {
                 if (!string.IsNullOrEmpty(customPath) && File.Exists(customPath) && customPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
                     _tray.Icon = new System.Drawing.Icon(customPath);
                 else
-                {
                     using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("icon.ico"))
                         if (s != null) _tray.Icon = new System.Drawing.Icon(s);
-                }
             }
             catch { }
         }
@@ -2226,90 +2249,78 @@ namespace YxPcButler
                         sc.GetType().InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "云霄电脑管家 v" + AppVersion });
                         sc.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
                     }
-                    _cfg.ShortcutVersion = AppVersion;
-                    ConfigStore.Save(_cfg);
+                    _cfg.ShortcutVersion = AppVersion; ConfigStore.Save(_cfg);
                 }
             }
             catch { }
         }
 
         // ---------------- Styling Helpers ----------------
-        private ScrollViewer MakeScrollPage()
-        {
-            return new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0) };
-        }
-
+        private ScrollViewer MakeScrollPage() { return new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0) }; }
         private StackPanel MakePageHeader(string title, string sub)
         {
-            StackPanel sp = new StackPanel { Margin = new Thickness(0, 0, 0, 9) };
-            TextBlock t = new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.Bold };
-            t.SetResourceReference(TextBlock.ForegroundProperty, "TitleBrush");
-            TextBlock s = new TextBlock { Text = sub, FontSize = 10.8, Margin = new Thickness(0, 1, 0, 0), TextWrapping = TextWrapping.Wrap };
-            s.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-            sp.Children.Add(t); sp.Children.Add(s);
-            return sp;
+            StackPanel sp = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+            TextBlock t = new TextBlock { Text = title, FontSize = 17.5, FontWeight = FontWeights.Bold }; t.SetResourceReference(TextBlock.ForegroundProperty, "TitleBrush");
+            TextBlock s = new TextBlock { Text = sub, FontSize = 10.6, Margin = new Thickness(0, 1, 0, 0), TextWrapping = TextWrapping.Wrap }; s.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            sp.Children.Add(t); sp.Children.Add(s); return sp;
         }
-
         private Border MakeCard()
         {
-            Border b = new Border
-            {
-                CornerRadius = new CornerRadius(11),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(11, 10, 11, 10),
-                Margin = new Thickness(0, 0, 0, 8),
-            };
-            b.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
-            b.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-            return b;
+            Border b = new Border { CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Padding = new Thickness(11, 9, 11, 9), Margin = new Thickness(0, 0, 0, 8) };
+            b.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush"); b.SetResourceReference(Border.BorderBrushProperty, "BorderBrush"); return b;
         }
-
+        private Border MakeEntryCard(string iconData, string title, Inline[] subtitleInlines, Action onClick)
+        {
+            Border card = new Border { CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Padding = new Thickness(10, 9, 10, 9), Margin = new Thickness(0, 0, 0, 6), Cursor = Cursors.Hand };
+            card.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush"); card.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            card.MouseEnter += (s, e) => card.SetResourceReference(Border.BorderBrushProperty, "BorderStrongBrush");
+            card.MouseLeave += (s, e) => card.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            card.MouseLeftButtonUp += (s, e) => { if (onClick != null) onClick(); };
+            DockPanel dp = new DockPanel();
+            Border iconBox = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
+            iconBox.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+            System.Windows.Shapes.Path p = new System.Windows.Shapes.Path { Data = Geometry.Parse(iconData), Width = 15, Height = 15, Stretch = Stretch.Uniform, StrokeThickness = 1.7, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            p.SetResourceReference(Shape.StrokeProperty, "AccentBrush"); iconBox.Child = p; DockPanel.SetDock(iconBox, Dock.Left); dp.Children.Add(iconBox);
+            TextBlock chev = new TextBlock { Text = "›", FontSize = 19, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, -2, 1, 0) }; chev.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush"); DockPanel.SetDock(chev, Dock.Right); dp.Children.Add(chev);
+            StackPanel texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            TextBlock t = new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.Bold }; t.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush"); texts.Children.Add(t);
+            TextBlock sub = new TextBlock { FontSize = 10.6, Margin = new Thickness(0, 1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis }; sub.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            for (int i = 0; i < subtitleInlines.Length; i++) sub.Inlines.Add(subtitleInlines[i]);
+            texts.Children.Add(sub); dp.Children.Add(texts); card.Child = dp; return card;
+        }
+        private Border MakeRingChartCard(string title, RingGaugeControl ring, TextBlock subTxt, Polyline line, Polygon area)
+        {
+            Border b = MakeCard(); b.Padding = new Thickness(11, 8, 11, 8); StackPanel sp = new StackPanel();
+            TextBlock t = new TextBlock { Text = title, FontSize = 12, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 5) }; t.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); sp.Children.Add(t);
+            Grid body = new Grid(); body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) }); body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(ring, 0); body.Children.Add(ring);
+            Border box = new Border { Height = 52, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), ClipToBounds = true }; box.SetResourceReference(Border.BackgroundProperty, "Surface2Brush"); box.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            area.Opacity = 0.22; area.SetResourceReference(Shape.FillProperty, "AccentBrush"); line.StrokeThickness = 1.8; line.SetResourceReference(Shape.StrokeProperty, "AccentBrush");
+            Canvas cv = new Canvas(); cv.Children.Add(area); cv.Children.Add(line); box.Child = cv; Grid.SetColumn(box, 2); body.Children.Add(box); sp.Children.Add(body);
+            subTxt.Text = "--"; subTxt.FontSize = 10.2; subTxt.Margin = new Thickness(0, 4, 0, 0); subTxt.TextTrimming = TextTrimming.CharacterEllipsis; subTxt.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); sp.Children.Add(subTxt);
+            b.Child = sp; return b;
+        }
+        private StackPanel MakeMiniStat(string label, TextBlock valTxt)
+        {
+            StackPanel sp = new StackPanel { Margin = new Thickness(2, 1, 2, 1) };
+            TextBlock l = new TextBlock { Text = label, FontSize = 10.5 }; l.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            valTxt.Text = "0 B/s"; valTxt.FontSize = 12.2; valTxt.FontWeight = FontWeights.Bold; valTxt.Margin = new Thickness(0, 2, 0, 0); valTxt.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+            sp.Children.Add(l); sp.Children.Add(valTxt); return sp;
+        }
         private Button MakeButton(string text, bool highlightBorder, RoutedEventHandler onClick)
         {
-            Button b = new Button
-            {
-                Content = text,
-                Template = _cardBtnTpl,
-                Padding = new Thickness(10, 5, 10, 5),
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Cursor = Cursors.Hand,
-                BorderThickness = new Thickness(1),
-            };
-            b.SetResourceReference(Button.BackgroundProperty, "BtnBgBrush");
-            b.SetResourceReference(Button.BorderBrushProperty, highlightBorder ? "BorderStrongBrush" : "BorderBrush");
-            b.SetResourceReference(Button.ForegroundProperty, "TextStrongBrush");
-            b.Click += onClick;
-            return b;
+            Button b = new Button { Content = text, Template = _cardBtnTpl, Padding = new Thickness(10, 5, 10, 5), FontSize = 12, FontWeight = FontWeights.SemiBold, Cursor = Cursors.Hand, BorderThickness = new Thickness(1) };
+            b.SetResourceReference(Button.BackgroundProperty, "BtnBgBrush"); b.SetResourceReference(Button.BorderBrushProperty, highlightBorder ? "BorderStrongBrush" : "BorderBrush"); b.SetResourceReference(Button.ForegroundProperty, "TextStrongBrush"); b.Click += onClick; return b;
         }
-
         private Button MakePrimaryButton(string text, RoutedEventHandler onClick)
         {
-            Button b = new Button
-            {
-                Content = text,
-                Template = _cardBtnTpl,
-                Padding = new Thickness(12, 6, 12, 6),
-                FontSize = 12.5,
-                FontWeight = FontWeights.Bold,
-                Cursor = Cursors.Hand,
-                BorderThickness = new Thickness(0),
-            };
-            b.SetResourceReference(Button.BackgroundProperty, "PrimaryBgBrush");
-            b.SetResourceReference(Button.ForegroundProperty, "PrimaryFgBrush");
-            b.Click += onClick;
-            return b;
+            Button b = new Button { Content = text, Template = _cardBtnTpl, Padding = new Thickness(12, 6, 12, 6), FontSize = 12.5, FontWeight = FontWeights.Bold, Cursor = Cursors.Hand, BorderThickness = new Thickness(0) };
+            b.SetResourceReference(Button.BackgroundProperty, "PrimaryBgBrush"); b.SetResourceReference(Button.ForegroundProperty, "PrimaryFgBrush"); b.Click += onClick; return b;
         }
-
         private void StyleDarkTextBox(TextBox tb)
         {
-            tb.Padding = new Thickness(7, 4, 7, 4);
-            tb.FontSize = 11.8;
-            tb.BorderThickness = new Thickness(1);
-            tb.SetResourceReference(TextBox.BackgroundProperty, "Surface2Brush");
-            tb.SetResourceReference(TextBox.ForegroundProperty, "TextStrongBrush");
-            tb.SetResourceReference(TextBox.BorderBrushProperty, "BorderBrush");
-            tb.SetResourceReference(TextBox.CaretBrushProperty, "AccentBrush");
+            tb.Padding = new Thickness(7, 4, 7, 4); tb.FontSize = 11.8; tb.BorderThickness = new Thickness(1);
+            tb.SetResourceReference(TextBox.BackgroundProperty, "Surface2Brush"); tb.SetResourceReference(TextBox.ForegroundProperty, "TextStrongBrush"); tb.SetResourceReference(TextBox.BorderBrushProperty, "BorderBrush"); tb.SetResourceReference(TextBox.CaretBrushProperty, "AccentBrush");
         }
 
         private static ControlTemplate MakeRoundedBtnTemplate(double radius)
@@ -2324,15 +2335,9 @@ namespace YxPcButler
             FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
             cp.SetBinding(ContentPresenter.HorizontalAlignmentProperty, new System.Windows.Data.Binding("HorizontalContentAlignment") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
             cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
-            bd.AppendChild(cp);
-            tpl.VisualTree = bd;
-
-            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(Border.OpacityProperty, 0.88, "bd"));
-            tpl.Triggers.Add(hover);
-            Trigger dis = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
-            dis.Setters.Add(new Setter(Border.OpacityProperty, 0.48, "bd"));
-            tpl.Triggers.Add(dis);
+            bd.AppendChild(cp); tpl.VisualTree = bd;
+            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true }; hover.Setters.Add(new Setter(Border.OpacityProperty, 0.88, "bd")); tpl.Triggers.Add(hover);
+            Trigger dis = new Trigger { Property = UIElement.IsEnabledProperty, Value = false }; dis.Setters.Add(new Setter(Border.OpacityProperty, 0.48, "bd")); tpl.Triggers.Add(dis);
             return tpl;
         }
 
@@ -2340,60 +2345,27 @@ namespace YxPcButler
         {
             ControlTemplate tpl = new ControlTemplate(typeof(ComboBox));
             FrameworkElementFactory grid = new FrameworkElementFactory(typeof(Grid));
-
             FrameworkElementFactory toggle = new FrameworkElementFactory(typeof(ToggleButton), "tb");
-            toggle.SetValue(ToggleButton.FocusableProperty, false);
-            toggle.SetValue(ToggleButton.ClickModeProperty, ClickMode.Press);
-            toggle.SetBinding(ToggleButton.IsCheckedProperty, new System.Windows.Data.Binding("IsDropDownOpen")
-            {
-                Mode = System.Windows.Data.BindingMode.TwoWay,
-                RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent),
-            });
+            toggle.SetValue(ToggleButton.FocusableProperty, false); toggle.SetValue(ToggleButton.ClickModeProperty, ClickMode.Press);
+            toggle.SetBinding(ToggleButton.IsCheckedProperty, new System.Windows.Data.Binding("IsDropDownOpen") { Mode = System.Windows.Data.BindingMode.TwoWay, RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
             ControlTemplate toggleTpl = new ControlTemplate(typeof(ToggleButton));
-            FrameworkElementFactory tbd = new FrameworkElementFactory(typeof(Border));
-            tbd.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
-            tbd.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-            tbd.SetValue(Border.BackgroundProperty, new DynamicResourceExtension("Surface2Brush"));
-            tbd.SetValue(Border.BorderBrushProperty, new DynamicResourceExtension("BorderBrush"));
-            tbd.SetValue(Border.PaddingProperty, new Thickness(6, 3, 18, 3));
-            FrameworkElementFactory arrow = new FrameworkElementFactory(typeof(TextBlock));
-            arrow.SetValue(TextBlock.TextProperty, "▾");
-            arrow.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Right);
-            arrow.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
-            arrow.SetValue(TextBlock.MarginProperty, new Thickness(0, 0, -12, 0));
-            arrow.SetValue(TextBlock.ForegroundProperty, new DynamicResourceExtension("MutedBrush"));
-            tbd.AppendChild(arrow);
-            toggleTpl.VisualTree = tbd;
-            toggle.SetValue(ToggleButton.TemplateProperty, toggleTpl);
-            grid.AppendChild(toggle);
-
-            FrameworkElementFactory content = new FrameworkElementFactory(typeof(ContentPresenter));
-            content.SetValue(ContentPresenter.IsHitTestVisibleProperty, false);
+            FrameworkElementFactory tbd = new FrameworkElementFactory(typeof(Border)); tbd.SetValue(Border.CornerRadiusProperty, new CornerRadius(7)); tbd.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            tbd.SetValue(Border.BackgroundProperty, new DynamicResourceExtension("Surface2Brush")); tbd.SetValue(Border.BorderBrushProperty, new DynamicResourceExtension("BorderBrush")); tbd.SetValue(Border.PaddingProperty, new Thickness(6, 3, 18, 3));
+            FrameworkElementFactory arrow = new FrameworkElementFactory(typeof(TextBlock)); arrow.SetValue(TextBlock.TextProperty, "▾"); arrow.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Right);
+            arrow.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center); arrow.SetValue(TextBlock.MarginProperty, new Thickness(0, 0, -12, 0)); arrow.SetValue(TextBlock.ForegroundProperty, new DynamicResourceExtension("MutedBrush"));
+            tbd.AppendChild(arrow); toggleTpl.VisualTree = tbd; toggle.SetValue(ToggleButton.TemplateProperty, toggleTpl); grid.AppendChild(toggle);
+            FrameworkElementFactory content = new FrameworkElementFactory(typeof(ContentPresenter)); content.SetValue(ContentPresenter.IsHitTestVisibleProperty, false);
             content.SetBinding(ContentPresenter.ContentProperty, new System.Windows.Data.Binding("SelectionBoxItem") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
-            content.SetValue(ContentPresenter.MarginProperty, new Thickness(7, 3, 18, 3));
-            content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
-            content.SetValue(TextBlock.ForegroundProperty, new DynamicResourceExtension("TextStrongBrush"));
-            grid.AppendChild(content);
-
-            FrameworkElementFactory popup = new FrameworkElementFactory(typeof(Popup));
-            popup.SetValue(Popup.PlacementProperty, PlacementMode.Bottom);
+            content.SetValue(ContentPresenter.MarginProperty, new Thickness(7, 3, 18, 3)); content.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            content.SetValue(TextBlock.ForegroundProperty, new DynamicResourceExtension("TextStrongBrush")); grid.AppendChild(content);
+            FrameworkElementFactory popup = new FrameworkElementFactory(typeof(Popup)); popup.SetValue(Popup.PlacementProperty, PlacementMode.Bottom);
             popup.SetBinding(Popup.IsOpenProperty, new System.Windows.Data.Binding("IsDropDownOpen") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
-            popup.SetValue(Popup.AllowsTransparencyProperty, true);
-            popup.SetValue(Popup.FocusableProperty, false);
-            FrameworkElementFactory pbd = new FrameworkElementFactory(typeof(Border));
-            pbd.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
-            pbd.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-            pbd.SetValue(Border.BackgroundProperty, new DynamicResourceExtension("SurfaceBrush"));
-            pbd.SetValue(Border.BorderBrushProperty, new DynamicResourceExtension("BorderStrongBrush"));
+            popup.SetValue(Popup.AllowsTransparencyProperty, true); popup.SetValue(Popup.FocusableProperty, false);
+            FrameworkElementFactory pbd = new FrameworkElementFactory(typeof(Border)); pbd.SetValue(Border.CornerRadiusProperty, new CornerRadius(7)); pbd.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            pbd.SetValue(Border.BackgroundProperty, new DynamicResourceExtension("SurfaceBrush")); pbd.SetValue(Border.BorderBrushProperty, new DynamicResourceExtension("BorderStrongBrush"));
             pbd.SetBinding(Border.MinWidthProperty, new System.Windows.Data.Binding("ActualWidth") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
-            FrameworkElementFactory items = new FrameworkElementFactory(typeof(StackPanel));
-            items.SetValue(StackPanel.IsItemsHostProperty, true);
-            pbd.AppendChild(items);
-            popup.AppendChild(pbd);
-            grid.AppendChild(popup);
-
-            tpl.VisualTree = grid;
-            return tpl;
+            FrameworkElementFactory items = new FrameworkElementFactory(typeof(StackPanel)); items.SetValue(StackPanel.IsItemsHostProperty, true); pbd.AppendChild(items); popup.AppendChild(pbd); grid.AppendChild(popup);
+            tpl.VisualTree = grid; return tpl;
         }
 
         private void RegisterThemedStyles()
@@ -2405,10 +2377,8 @@ namespace YxPcButler
             Trigger hi = new Trigger { Property = ComboBoxItem.IsHighlightedProperty, Value = true };
             hi.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension("SurfaceHoverBrush")));
             hi.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("TextStrongBrush")));
-            itemStyle.Triggers.Add(hi);
-            Resources[typeof(ComboBoxItem)] = itemStyle;
+            itemStyle.Triggers.Add(hi); Resources[typeof(ComboBoxItem)] = itemStyle;
 
-            // Slim 5px vertical ScrollBar (explicit MinWidth + Width so Windows never widens it to 17px!)
             try
             {
                 string sbXaml =

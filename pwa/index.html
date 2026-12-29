@@ -269,9 +269,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
       <button class="btn primary block" style="padding:11px;font-size:15px" onclick="runQuickOptimize()" id="btnBoostTop">立即加速</button>
     </div>
 
-    <div class="seg">
-      <button class="active" id="segProcBtn" onclick="switchProcSub('proc')">应用进程管理</button>
-      <button id="segStartBtn" onclick="switchProcSub('start')">开机启动项管理</button>
+    <div class="seg" style="grid-template-columns:1fr 1fr 1fr">
+      <button class="active" id="segProcBtn" onclick="switchProcSub('proc')">应用进程</button>
+      <button id="segStartBtn" onclick="switchProcSub('start')">开机自启</button>
+      <button id="segAppsBtn" onclick="switchProcSub('apps')">应用卸载</button>
     </div>
 
     <div id="sub-proc" class="card">
@@ -289,6 +290,18 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
     <div id="sub-start" class="card" style="display:none">
       <div class="card-title"><span>开机自启动项</span><button class="btn sm" onclick="loadStartup()">刷新</button></div>
       <div id="startupList"></div>
+    </div>
+
+    <div id="sub-apps" class="card" style="display:none">
+      <div style="display:flex;gap:7px;margin-bottom:8px">
+        <input class="input" id="appSearch" placeholder="搜索已安装应用…" oninput="renderApps()">
+        <select id="appSort" style="width:94px" onchange="renderApps()">
+          <option value="size">按大小</option>
+          <option value="name">按名称</option>
+        </select>
+        <button class="btn sm" onclick="loadApps()">刷新</button>
+      </div>
+      <div id="appsList"><div class="sub">点击切换加载已安装应用…</div></div>
     </div>
   </section>
 
@@ -332,6 +345,20 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
       <div class="entry-body"><div class="entry-title">开机启动项管理</div><div class="entry-sub">当前已启用 <span class="hl" id="cardStartCnt">--</span> 项开机自启</div></div>
       <div class="chev">›</div>
     </div>
+    <div class="entry-card" onclick="goTab('proc');switchProcSub('apps')">
+      <div class="entry-ico">⌫</div>
+      <div class="entry-body"><div class="entry-title">应用卸载管理</div><div class="entry-sub">已安装 <span class="hl" id="cardInstalledCnt">--</span> 款软件</div></div>
+      <div class="chev">›</div>
+    </div>
+    <div class="card">
+      <div class="card-title"><span>系统保护与智能加速</span><span class="sub" id="protPopupStat">弹窗拦截 0</span></div>
+      <div class="key-grid" style="margin-top:0">
+        <button class="btn sm" id="btnSmartBoost" onclick="protAction('smart_boost_toggle')">智能加速</button>
+        <button class="btn sm" onclick="runDefScan()">快速查杀</button>
+        <button class="btn sm" onclick="protAction('popup_scan')">拦弹窗</button>
+        <button class="btn sm" onclick="protAction('taskbar_fix')">修任务栏</button>
+      </div>
+    </div>
 
     <div class="grid2" style="margin-bottom:11px">
       <div class="stat-box">
@@ -355,9 +382,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 
   <!-- TAB 3: 存储清理 -->
   <section class="tab-pane" id="tab-clean">
-    <div class="seg">
+    <div class="seg" style="grid-template-columns:1fr 1fr 1fr">
       <button class="active" id="segJunkBtn" onclick="switchCleanSub('junk')">垃圾清理</button>
-      <button id="segLargeBtn" onclick="switchCleanSub('large')">大文件扫描</button>
+      <button id="segLargeBtn" onclick="switchCleanSub('large')">大文件</button>
+      <button id="segDupBtn" onclick="switchCleanSub('dup')">重复文件</button>
     </div>
     <div id="sub-junk" class="card">
       <div class="card-title"><span>安全垃圾扫描</span><button class="btn sm" onclick="scanJunk()">重新扫描</button></div>
@@ -372,6 +400,15 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
       </div>
       <button class="btn primary block" id="btnScanLarge" onclick="scanLargeFiles()">开始扫描大文件</button>
       <div id="largeList" style="margin-top:10px"></div>
+    </div>
+    <div id="sub-dup" class="card" style="display:none">
+      <div class="card-title"><span>重复文件扫描</span><span class="sub" id="dupStat"></span></div>
+      <div style="display:grid;grid-template-columns:1fr 90px;gap:8px;margin-bottom:10px">
+        <select id="dupDrive"></select>
+        <select id="dupMin"><option value="1" selected>≥ 1MB</option><option value="5">≥ 5MB</option><option value="20">≥ 20MB</option></select>
+      </div>
+      <button class="btn primary block" id="btnScanDup" onclick="scanDuplicates()">查找重复文件</button>
+      <div id="dupList" style="margin-top:10px"></div>
     </div>
   </section>
 
@@ -419,6 +456,15 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
         <button class="btn sm" onclick="confirmPower('shutdown_timed','30 分钟后关机？',{seconds:1800})">30分关机</button>
         <button class="btn sm" onclick="remoteAction({action:'shutdown_cancel'})">取消关机</button>
         <button class="btn sm danger" onclick="confirmPower('shutdown_timed','15 秒后关机？',{seconds:15})">立即关机</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title"><span>实用工具箱</span></div>
+      <div class="key-grid" style="margin-top:0">
+        <button class="btn sm" onclick="runTool('screenshot')">截图</button>
+        <button class="btn sm" onclick="runTool('calc')">计算器</button>
+        <button class="btn sm" onclick="runTool('notepad')">记事本</button>
+        <button class="btn sm" onclick="runTool('dns_flush')">清DNS</button>
       </div>
     </div>
   </section>
@@ -490,7 +536,7 @@ const THEME_NAMES = { holywhite: "圣白", bombarda: "圣银", patronus: "冰蓝
 let token = localStorage.getItem("yx_token") || "";
 let pinBuf = "";
 let ws = null, wsRetry = null;
-let procCache = [], latestDrives = [], currentTab = "proc";
+let procCache = [], appsCache = [], latestDrives = [], currentTab = "proc";
 
 applyTheme(localStorage.getItem("yx_theme") || "holywhite");
 function applyTheme(t) {
@@ -586,17 +632,25 @@ function goTab(name) {
 function switchProcSub(sub) {
   document.getElementById("sub-proc").style.display = sub === "proc" ? "block" : "none";
   document.getElementById("sub-start").style.display = sub === "start" ? "block" : "none";
+  document.getElementById("sub-apps").style.display = sub === "apps" ? "block" : "none";
   document.getElementById("segProcBtn").classList.toggle("active", sub === "proc");
   document.getElementById("segStartBtn").classList.toggle("active", sub === "start");
-  if (sub === "start") loadStartup(); else loadProcs();
+  document.getElementById("segAppsBtn").classList.toggle("active", sub === "apps");
+  if (sub === "start") loadStartup(); else if (sub === "apps") loadApps(); else loadProcs();
 }
 function switchCleanSub(sub) {
   document.getElementById("sub-junk").style.display = sub === "junk" ? "block" : "none";
   document.getElementById("sub-large").style.display = sub === "large" ? "block" : "none";
+  document.getElementById("sub-dup").style.display = sub === "dup" ? "block" : "none";
   document.getElementById("segJunkBtn").classList.toggle("active", sub === "junk");
   document.getElementById("segLargeBtn").classList.toggle("active", sub === "large");
+  document.getElementById("segDupBtn").classList.toggle("active", sub === "dup");
   if (sub === "large") {
     const sel = document.getElementById("largeDrive");
+    if (!sel.options.length) latestDrives.forEach((d) => { const o = document.createElement("option"); o.value = d.Name; o.textContent = d.Name; sel.appendChild(o); });
+  }
+  if (sub === "dup") {
+    const sel = document.getElementById("dupDrive");
     if (!sel.options.length) latestDrives.forEach((d) => { const o = document.createElement("option"); o.value = d.Name; o.textContent = d.Name; sel.appendChild(o); });
   }
 }
@@ -652,6 +706,9 @@ function updateTelemetry(d) {
   document.getElementById("netTxt").textContent = "↓" + fmtBytes(d.NetDownBytesPerSec || 0) + "/s ↑" + fmtBytes(d.NetUpBytesPerSec || 0) + "/s";
   if (d.RunningAppCount) document.getElementById("cardAppCnt").textContent = d.RunningAppCount;
   if (d.EnabledStartupCount) document.getElementById("cardStartCnt").textContent = d.EnabledStartupCount;
+  if (d.InstalledAppCount) document.getElementById("cardInstalledCnt").textContent = d.InstalledAppCount;
+  const pp = document.getElementById("protPopupStat");
+  if (pp) pp.textContent = "已拦截弹窗 " + (d.PopupBlockedCount || 0);
 
   drawSpark("cpuChart", d.CpuHistory); drawSpark("ramChart", d.RamHistory);
 
@@ -733,6 +790,58 @@ async function loadStartup() {
   document.getElementById("startupList").innerHTML = html;
 }
 async function toggleStartup(encId, en) { const j = await api("/api/startup/toggle", { json: { id: decodeURIComponent(encId), enabled: en } }); toast(j.message || "已更新"); loadStartup(); }
+
+async function loadApps() {
+  document.getElementById("appsList").innerHTML = '<div class="sub">正在读取已安装应用与图标…</div>';
+  const j = await api("/api/apps");
+  if (j.ok) { appsCache = j.apps || []; renderApps(); }
+}
+function renderApps() {
+  const kw = (document.getElementById("appSearch").value || "").toLowerCase();
+  const sort = document.getElementById("appSort").value;
+  let arr = appsCache.filter((a) => !kw || (a.Name + " " + a.Publisher).toLowerCase().includes(kw));
+  if (sort === "name") arr.sort((a, b) => a.Name.localeCompare(b.Name));
+  else arr.sort((a, b) => (b.SizeBytes || 0) - (a.SizeBytes || 0));
+  document.getElementById("appsList").innerHTML = arr.slice(0, 80).map((a) => {
+    const ico = "/api/icon.png?key=" + encodeURIComponent(a.IconKey || "default_sys") + "&token=" + encodeURIComponent(token);
+    return '<div class="list-row"><img class="app-ico" src="' + ico + '" loading="lazy">' +
+      '<div class="row-main"><div class="row-title">' + esc(a.Name) + '</div><div class="row-desc">' + esc(a.Version || "") + (a.Publisher ? " · " + esc(a.Publisher) : "") + '</div></div>' +
+      '<b style="color:var(--accent);font-size:11px;white-space:nowrap">' + (a.SizeBytes > 0 ? fmtBytes(a.SizeBytes) : "--") + '</b>' +
+      (a.IsSelf ? '<span class="badge">本应用</span>' : '<button class="btn sm danger" onclick="askUninstall(\'' + esc(a.Id) + '\',\'' + esc(a.Name).replace(/'/g, "") + '\')">卸载</button>') + '</div>';
+  }).join("") || '<div class="sub">无匹配应用</div>';
+}
+function askUninstall(id, name) {
+  showConfirm("卸载应用", "确定在电脑上启动「" + name + "」官方卸载程序？", async () => {
+    const j = await api("/api/apps/uninstall", { json: { id: id } });
+    toast(j.message || "已发送卸载请求");
+  });
+}
+async function scanDuplicates() {
+  const btn = document.getElementById("btnScanDup"); btn.disabled = true; btn.textContent = "扫描中…";
+  try {
+    const j = await api("/api/duplicates/scan", { json: { root: document.getElementById("dupDrive").value || "C:\\", minMB: +document.getElementById("dupMin").value || 1 } });
+    if (j.ok && j.result) {
+      document.getElementById("dupStat").textContent = "可省 " + fmtBytes(j.result.TotalWastedBytes);
+      document.getElementById("dupList").innerHTML = (j.result.Groups || []).slice(0, 30).map((g) => {
+        const extra = g.Paths.slice(1).map((p) => '<div class="list-row"><div class="row-main"><div class="row-desc">' + esc(p) + '</div></div><button class="btn sm danger" onclick="trashLarge(\'' + encodeURIComponent(p) + '\')">删副本</button></div>').join("");
+        return '<div style="padding:7px 0;border-bottom:1px solid var(--border)"><div style="font-size:12px;font-weight:700;color:var(--strong)">' + esc(g.Paths[0].split(/[\\/]/).pop()) + ' <span class="badge good">' + g.Paths.length + ' 份 · ' + fmtBytes(g.FileSizeBytes) + '</span></div><div class="sub">保留: ' + esc(g.Paths[0]) + '</div>' + extra + '</div>';
+      }).join("") || '<div class="sub">未发现重复文件</div>';
+    }
+  } finally { btn.disabled = false; btn.textContent = "查找重复文件"; }
+}
+async function protAction(act) {
+  const j = await api("/api/protection/action", { json: { action: act } });
+  toast(j.message || "已完成");
+}
+async function runDefScan() {
+  toast("已在后台启动 Defender 快速查杀…");
+  const j = await api("/api/protection/scan", { json: { full: false } });
+  toast((j.result && j.result.Summary) || "查杀完成");
+}
+async function runTool(tool) {
+  const j = await api("/api/tools/run", { json: { tool: tool } });
+  toast(j.message || "已执行");
+}
 
 async function scanJunk() {
   const j = await api("/api/junk/scan", { method: "POST" }); if (!j.ok) return;

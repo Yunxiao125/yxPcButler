@@ -20,6 +20,8 @@ namespace YxPcButler
         {
             string previewPath = GetArgValue(args, "--preview-ui");
             string previewPage = GetArgValue(args, "--page");
+            string previewSub = GetArgValue(args, "--sub");
+            string previewTheme = GetArgValue(args, "--theme");
             bool isPreview = !string.IsNullOrEmpty(previewPath);
 
             bool createdNew = true;
@@ -40,15 +42,22 @@ namespace YxPcButler
                 {
                     Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                     AppConfig cfg = ConfigStore.Load();
+                    if (isPreview && !string.IsNullOrEmpty(previewTheme)) cfg.Theme = previewTheme;
                     TelemetryEngine telemetry = new TelemetryEngine();
                     SystemButler butler = new SystemButler();
                     RemoteAndTransfer remote = new RemoteAndTransfer(cfg);
-                    LanServer server = new LanServer(cfg, telemetry, butler, remote);
+                    ProtectionManager protection = new ProtectionManager(cfg);
+                    if (!isPreview) telemetry.AttachServices(cfg, protection);
+                    LanServer server = new LanServer(cfg, telemetry, butler, remote, protection);
 
                     telemetry.Start();
-                    if (!isPreview) server.Start();
+                    if (!isPreview)
+                    {
+                        protection.StartPopupMonitor();
+                        server.Start();
+                    }
 
-                    MainWindow mainWin = new MainWindow(cfg, telemetry, butler, remote, server);
+                    MainWindow mainWin = new MainWindow(cfg, telemetry, butler, remote, protection, server);
 
                     app.DispatcherUnhandledException += (s, e) =>
                     {
@@ -63,9 +72,9 @@ namespace YxPcButler
 
                     if (isPreview)
                     {
-                        if (!string.IsNullOrEmpty(previewPage)) mainWin.SwitchToPageExternal(previewPage);
+                        if (!string.IsNullOrEmpty(previewPage)) mainWin.SwitchToPageExternal(previewPage, previewSub);
                         mainWin.Show();
-                        DispatcherTimer shotTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3500) };
+                        DispatcherTimer shotTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3600) };
                         shotTimer.Tick += (s, e) =>
                         {
                             shotTimer.Stop();
@@ -88,12 +97,21 @@ namespace YxPcButler
                             {
                                 ConfigStore.LogError("PreviewUI", ex);
                             }
-                            try { telemetry.Dispose(); } catch { }
+                            try { protection.Dispose(); telemetry.Dispose(); } catch { }
                             app.Shutdown();
                         };
                         shotTimer.Start();
                         app.Run();
                         return;
+                    }
+
+                    bool hidden = args.Any(a => string.Equals(a, "--hidden", StringComparison.OrdinalIgnoreCase));
+                    FloatingWidgetWindow widget = new FloatingWidgetWindow(mainWin);
+                    mainWin.AttachWidget(widget);
+                    if (!hidden && cfg.ShowFloatingWidget)
+                    {
+                        widget.Show();
+                        widget.UpdateMetrics(telemetry.Latest.RamPercent);
                     }
 
                     Task.Factory.StartNew(() =>
@@ -105,10 +123,9 @@ namespace YxPcButler
                         }
                     }, TaskCreationOptions.LongRunning);
 
-                    bool hidden = args.Any(a => string.Equals(a, "--hidden", StringComparison.OrdinalIgnoreCase));
                     if (!hidden) mainWin.ShowPanel();
 
-                    DispatcherTimer startupTrim = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.0) };
+                    DispatcherTimer startupTrim = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
                     startupTrim.Tick += (s, e) =>
                     {
                         startupTrim.Stop();

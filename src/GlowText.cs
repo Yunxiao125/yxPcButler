@@ -215,7 +215,7 @@ namespace YxPcButler
             center.Children.Add(_valText);
 
             _subText.Text = "";
-            _subText.FontSize = Math.Max(9.5, valFontSize * 0.56);
+            _subText.FontSize = Math.Max(8.2, valFontSize * 0.56);
             _subText.HorizontalAlignment = HorizontalAlignment.Center;
             _subText.Margin = new Thickness(0, -1, 0, 0);
             _subText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");

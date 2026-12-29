@@ -53,6 +53,8 @@ namespace YxPcButler
         public int ProcessCount { get; set; }
         public int EnabledStartupCount { get; set; }
         public int TotalStartupCount { get; set; }
+        public int InstalledAppCount { get; set; }
+        public int PopupBlockedCount { get; set; }
         public List<DriveInfoDto> Drives { get; set; }
         public double[] CpuHistory { get; set; }
         public double[] RamHistory { get; set; }
@@ -135,11 +137,22 @@ namespace YxPcButler
         private int _cachedTotalStartups;
         private int _cachedRunningApps;
         private int _cachedProcCount;
+        private int _cachedInstalledApps;
         private bool _metaRefreshing;
+        private AppConfig _cfg;
+        private ProtectionManager _protection;
+        private DateTime _lastSmartBoostAt = DateTime.MinValue;
         private List<DriveInfoDto> _cachedDrives = new List<DriveInfoDto>();
         private TelemetrySnapshot _latest;
 
         public event Action<TelemetrySnapshot> Updated;
+        public event Action<long, long> SmartBoostTriggered;
+
+        public void AttachServices(AppConfig cfg, ProtectionManager protection)
+        {
+            _cfg = cfg;
+            _protection = protection;
+        }
 
         public TelemetryEngine()
         {
@@ -181,12 +194,14 @@ namespace YxPcButler
                     List<ProcessItemDto> procs = tmpButler.GetProcessesLightCounts();
                     int apps = 0;
                     for (int i = 0; i < procs.Count; i++) if (procs[i].Category == "应用") apps++;
+                    List<InstalledAppDto> installed = tmpButler.GetInstalledApps();
 
                     _cachedTempBytes = tempBytes;
                     _cachedTotalStartups = st.Count;
                     _cachedEnabledStartups = stEn;
                     _cachedProcCount = procs.Count;
                     _cachedRunningApps = apps;
+                    _cachedInstalledApps = installed.Count;
                 }
                 catch { }
                 finally { _metaRefreshing = false; }
@@ -245,6 +260,35 @@ namespace YxPcButler
                 lock (_lock) { _latest = snap; }
                 Action<TelemetrySnapshot> handler = Updated;
                 if (handler != null) handler(snap);
+
+                // Automatic Smart Boost (5-minute cooldown)
+                if (_cfg != null && _cfg.SmartBoostEnabled && (DateTime.UtcNow - _lastSmartBoostAt).TotalMinutes >= 5.0)
+                {
+                    bool highRam = snap.RamPercent >= _cfg.SmartBoostRamThreshold;
+                    bool highTemp = snap.TempJunkBytes >= 1024L * 1024L * 1024L;
+                    if (highRam || highTemp)
+                    {
+                        _lastSmartBoostAt = DateTime.UtcNow;
+                        Task.Factory.StartNew(() =>
+                        {
+                            try
+                            {
+                                long freedJunk = 0;
+                                if (highTemp)
+                                {
+                                    SystemButler sb = new SystemButler();
+                                    JunkCleanResultDto cr = sb.CleanJunkAsync(new string[] { "temp" }).Result;
+                                    freedJunk = cr.FreedBytes;
+                                }
+                                long freedRam = Win32.OptimizeSystemMemory();
+                                TriggerMetaRefresh();
+                                Action<long, long> sh = SmartBoostTriggered;
+                                if (sh != null) sh(freedRam, freedJunk);
+                            }
+                            catch { }
+                        });
+                    }
+                }
             }
             catch { }
         }
@@ -497,6 +541,8 @@ namespace YxPcButler
                 ProcessCount = _cachedProcCount,
                 EnabledStartupCount = _cachedEnabledStartups,
                 TotalStartupCount = _cachedTotalStartups,
+                InstalledAppCount = _cachedInstalledApps,
+                PopupBlockedCount = _protection != null ? _protection.BlockedCount : 0,
                 Drives = _cachedDrives,
                 CpuHistory = cHist,
                 RamHistory = rHist,

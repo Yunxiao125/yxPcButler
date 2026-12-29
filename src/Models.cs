@@ -27,6 +27,20 @@ namespace YxPcButler
         }
     }
 
+    public class ShortcutItem
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string Target { get; set; }
+
+        public ShortcutItem()
+        {
+            Id = "";
+            Name = "";
+            Target = "";
+        }
+    }
+
     public class AppConfig
     {
         public int SchemaVersion { get; set; }
@@ -41,6 +55,12 @@ namespace YxPcButler
         public bool TrayHidden { get; set; }
         public string ShortcutVersion { get; set; }
         public string TransferDir { get; set; }
+        public bool SmartBoostEnabled { get; set; }
+        public int SmartBoostRamThreshold { get; set; }
+        public bool PopupBlockEnabled { get; set; }
+        public List<string> PopupRules { get; set; }
+        public bool ShowFloatingWidget { get; set; }
+        public List<ShortcutItem> CustomShortcuts { get; set; }
         public List<PairedDevice> PairedDevices { get; set; }
 
         public AppConfig()
@@ -57,6 +77,12 @@ namespace YxPcButler
             TrayHidden = false;
             ShortcutVersion = "";
             TransferDir = "";
+            SmartBoostEnabled = true;
+            SmartBoostRamThreshold = 80;
+            PopupBlockEnabled = true;
+            PopupRules = new List<string>();
+            ShowFloatingWidget = true;
+            CustomShortcuts = new List<ShortcutItem>();
             PairedDevices = new List<PairedDevice>();
         }
     }
@@ -136,15 +162,24 @@ namespace YxPcButler
                 if (cfg.Port < 1024 || cfg.Port > 65535) cfg.Port = 19527;
                 if (string.IsNullOrEmpty(cfg.PinCode) || cfg.PinCode.Length != 6) cfg.PinCode = GeneratePin();
 
-                // Migrate older configs (v1.0.0 / v1.1-draft) to Pure Holy-White theme & Ma Shan Zheng default font
-                if (cfg.SchemaVersion < 3)
+                if (cfg.SchemaVersion < 4)
                 {
-                    cfg.Theme = "holywhite";
-                    cfg.FontKey = "brush";
-                    cfg.CustomTextColor = "";
-                    cfg.TrayHidden = false;
-                    cfg.SchemaVersion = 3;
+                    if (cfg.SchemaVersion < 3)
+                    {
+                        cfg.Theme = "holywhite";
+                        cfg.FontKey = "brush";
+                        cfg.CustomTextColor = "";
+                        cfg.TrayHidden = false;
+                    }
+                    cfg.SmartBoostEnabled = true;
+                    if (cfg.SmartBoostRamThreshold < 50 || cfg.SmartBoostRamThreshold > 98) cfg.SmartBoostRamThreshold = 80;
+                    cfg.PopupBlockEnabled = true;
+                    cfg.ShowFloatingWidget = true;
+                    cfg.SchemaVersion = 4;
                 }
+                if (cfg.PopupRules == null) cfg.PopupRules = new List<string>();
+                if (cfg.CustomShortcuts == null) cfg.CustomShortcuts = new List<ShortcutItem>();
+                if (cfg.SmartBoostRamThreshold < 50 || cfg.SmartBoostRamThreshold > 98) cfg.SmartBoostRamThreshold = 80;
                 if (string.IsNullOrEmpty(cfg.Theme)) cfg.Theme = "holywhite";
                 if (string.IsNullOrEmpty(cfg.FontKey)) cfg.FontKey = "brush";
                 if (cfg.PairedDevices == null) cfg.PairedDevices = new List<PairedDevice>();
