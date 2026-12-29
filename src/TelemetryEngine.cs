@@ -34,6 +34,9 @@ namespace YxPcButler
         public string CpuName { get; set; }
         public int CpuCores { get; set; }
         public double CpuPercent { get; set; }
+        public string GpuName { get; set; }
+        public double GpuPercent { get; set; }
+        public bool GpuAvailable { get; set; }
         public ulong RamTotalBytes { get; set; }
         public ulong RamUsedBytes { get; set; }
         public double RamPercent { get; set; }
@@ -58,6 +61,7 @@ namespace YxPcButler
         public List<DriveInfoDto> Drives { get; set; }
         public double[] CpuHistory { get; set; }
         public double[] RamHistory { get; set; }
+        public double[] GpuHistory { get; set; }
         public double[] NetDownHistoryKB { get; set; }
         public double[] NetUpHistoryKB { get; set; }
 
@@ -65,9 +69,11 @@ namespace YxPcButler
         {
             HostName = Environment.MachineName;
             CpuName = "";
+            GpuName = "";
             Drives = new List<DriveInfoDto>();
             CpuHistory = new double[0];
             RamHistory = new double[0];
+            GpuHistory = new double[0];
             NetDownHistoryKB = new double[0];
             NetUpHistoryKB = new double[0];
         }
@@ -115,13 +121,29 @@ namespace YxPcButler
         private readonly object _lock = new object();
         private readonly double[] _cpuHist = new double[HistoryLen];
         private readonly double[] _ramHist = new double[HistoryLen];
+        private readonly double[] _gpuHist = new double[HistoryLen];
         private readonly double[] _netDownHist = new double[HistoryLen];
         private readonly double[] _netUpHist = new double[HistoryLen];
         private int _histCount = 0;
 
         private readonly string _cpuName;
         private readonly int _cpuCores;
+        private readonly string _gpuName;
+        private volatile bool _disposed;
+        private double _cachedGpuPct;
+        private bool _gpuAvailable;
+        private static readonly object _pidGpuLock = new object();
+        private static Dictionary<int, double> _latestPidGpu = new Dictionary<int, double>();
         private System.Threading.Timer _timer;
+
+        public static double GetPidGpuPercent(int pid)
+        {
+            lock (_pidGpuLock)
+            {
+                double v;
+                return _latestPidGpu.TryGetValue(pid, out v) ? v : 0.0;
+            }
+        }
         private bool _hasPrevCpu;
         private ulong _prevIdle, _prevKernel, _prevUser;
         private bool _hasPrevNet;
@@ -158,11 +180,13 @@ namespace YxPcButler
         {
             _cpuCores = Environment.ProcessorCount;
             _cpuName = ReadCpuName();
+            _gpuName = ReadGpuName();
             _cachedDrives = ReadDrives();
             _latest = new TelemetrySnapshot
             {
                 CpuName = _cpuName,
                 CpuCores = _cpuCores,
+                GpuName = _gpuName,
                 Drives = _cachedDrives,
             };
             SampleCpu();
@@ -173,8 +197,10 @@ namespace YxPcButler
         public void Start()
         {
             if (_timer != null) return;
+            _disposed = false;
             _timer = new System.Threading.Timer(OnTick, null, 1000, 1000);
             Task.Factory.StartNew(InitDiskCountersSafe);
+            Task.Factory.StartNew(GpuSampleLoop, TaskCreationOptions.LongRunning);
             TriggerMetaRefresh();
         }
 
@@ -250,6 +276,145 @@ namespace YxPcButler
             }
             catch { }
             return "Windows x64 CPU";
+        }
+
+        private static string ReadGpuName()
+        {
+            try
+            {
+                string baseKey = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+                using (RegistryKey root = Registry.LocalMachine.OpenSubKey(baseKey))
+                {
+                    if (root == null) return "GPU";
+                    string[] subs = root.GetSubKeyNames();
+                    Array.Sort(subs, StringComparer.OrdinalIgnoreCase);
+                    string fallback = "";
+                    for (int i = 0; i < subs.Length; i++)
+                    {
+                        if (subs[i].Length != 4) continue;
+                        try
+                        {
+                            using (RegistryKey sk = root.OpenSubKey(subs[i]))
+                            {
+                                if (sk == null) continue;
+                                string desc = Convert.ToString(sk.GetValue("DriverDesc") ?? "").Trim();
+                                if (string.IsNullOrEmpty(desc)) continue;
+                                if (string.IsNullOrEmpty(fallback)) fallback = desc;
+                                string dl = desc.ToLowerInvariant();
+                                if (dl.Contains("virtual") || dl.Contains("idd") || dl.Contains("oray") ||
+                                    dl.Contains("gameviewer") || dl.Contains("indirect") || dl.Contains("basic display"))
+                                    continue;
+                                return desc;
+                            }
+                        }
+                        catch { }
+                    }
+                    if (!string.IsNullOrEmpty(fallback)) return fallback;
+                }
+            }
+            catch { }
+            return "GPU";
+        }
+
+        private void GpuSampleLoop()
+        {
+            PerformanceCounterCategory cat = null;
+            Dictionary<string, CounterSample> prev = new Dictionary<string, CounterSample>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                cat = new PerformanceCounterCategory("GPU Engine");
+                if (!PerformanceCounterCategory.CounterExists("Utilization Percentage", "GPU Engine")) return;
+            }
+            catch { return; }
+
+            bool firstSample = true;
+            while (!_disposed)
+            {
+                try
+                {
+                    InstanceDataCollectionCollection data = cat.ReadCategory();
+                    InstanceDataCollection col = data["Utilization Percentage"];
+                    if (col != null)
+                    {
+                        Dictionary<string, CounterSample> cur = new Dictionary<string, CounterSample>(col.Count, StringComparer.OrdinalIgnoreCase);
+                        Dictionary<string, double> byEng = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                        Dictionary<int, Dictionary<string, double>> byPidEng = new Dictionary<int, Dictionary<string, double>>();
+                        foreach (string instName in col.Keys)
+                        {
+                            InstanceData item = col[instName];
+                            if (item == null) continue;
+                            CounterSample s = item.Sample;
+                            cur[instName] = s;
+                            CounterSample ps;
+                            if (prev.TryGetValue(instName, out ps))
+                            {
+                                float val = 0f;
+                                try { val = CounterSample.Calculate(ps, s); } catch { val = 0f; }
+                                if (val > 0.01f)
+                                {
+                                    int idx = instName.LastIndexOf("engtype_", StringComparison.OrdinalIgnoreCase);
+                                    string et = idx >= 0 ? instName.Substring(idx + 8) : "other";
+                                    double sum;
+                                    byEng.TryGetValue(et, out sum);
+                                    byEng[et] = sum + val;
+
+                                    if (instName.StartsWith("pid_", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        int u2 = instName.IndexOf('_', 4);
+                                        if (u2 > 4)
+                                        {
+                                            int pidVal;
+                                            if (int.TryParse(instName.Substring(4, u2 - 4), out pidVal))
+                                            {
+                                                Dictionary<string, double> pMap;
+                                                if (!byPidEng.TryGetValue(pidVal, out pMap))
+                                                {
+                                                    pMap = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                                                    byPidEng[pidVal] = pMap;
+                                                }
+                                                double pSum;
+                                                pMap.TryGetValue(et, out pSum);
+                                                pMap[et] = pSum + val;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (prev.Count > 0)
+                        {
+                            double maxEng = 0;
+                            foreach (KeyValuePair<string, double> kv in byEng)
+                                if (kv.Value > maxEng) maxEng = kv.Value;
+                            double clamped = Math.Round(Math.Max(0, Math.Min(100, maxEng)), 1);
+
+                            Dictionary<int, double> pidSnap = new Dictionary<int, double>(byPidEng.Count);
+                            foreach (KeyValuePair<int, Dictionary<string, double>> pkv in byPidEng)
+                            {
+                                double pm = 0;
+                                foreach (KeyValuePair<string, double> ekv in pkv.Value)
+                                    if (ekv.Value > pm) pm = ekv.Value;
+                                pidSnap[pkv.Key] = Math.Round(Math.Max(0, Math.Min(100, pm)), 1);
+                            }
+
+                            lock (_lock)
+                            {
+                                _cachedGpuPct = clamped;
+                                _gpuAvailable = true;
+                            }
+                            lock (_pidGpuLock)
+                            {
+                                _latestPidGpu = pidSnap;
+                            }
+                            firstSample = false;
+                        }
+                        prev = cur;
+                    }
+                }
+                catch { }
+                int ticks = firstSample ? 4 : 18;
+                for (int i = 0; i < ticks && !_disposed; i++) Thread.Sleep(100);
+            }
         }
 
         private void OnTick(object state)
@@ -481,13 +646,22 @@ namespace YxPcButler
             }
             catch { }
 
-            double[] cHist, rHist, ndHist, nuHist;
+            double gpuPct;
+            bool gpuAvail;
+            lock (_lock)
+            {
+                gpuPct = _cachedGpuPct;
+                gpuAvail = _gpuAvailable;
+            }
+
+            double[] cHist, rHist, gHist, ndHist, nuHist;
             lock (_lock)
             {
                 if (_histCount < HistoryLen)
                 {
                     _cpuHist[_histCount] = cpu;
                     _ramHist[_histCount] = ramPct;
+                    _gpuHist[_histCount] = gpuPct;
                     _netDownHist[_histCount] = Math.Round(netDown / 1024.0, 1);
                     _netUpHist[_histCount] = Math.Round(netUp / 1024.0, 1);
                     _histCount++;
@@ -496,20 +670,24 @@ namespace YxPcButler
                 {
                     Array.Copy(_cpuHist, 1, _cpuHist, 0, HistoryLen - 1);
                     Array.Copy(_ramHist, 1, _ramHist, 0, HistoryLen - 1);
+                    Array.Copy(_gpuHist, 1, _gpuHist, 0, HistoryLen - 1);
                     Array.Copy(_netDownHist, 1, _netDownHist, 0, HistoryLen - 1);
                     Array.Copy(_netUpHist, 1, _netUpHist, 0, HistoryLen - 1);
                     _cpuHist[HistoryLen - 1] = cpu;
                     _ramHist[HistoryLen - 1] = ramPct;
+                    _gpuHist[HistoryLen - 1] = gpuPct;
                     _netDownHist[HistoryLen - 1] = Math.Round(netDown / 1024.0, 1);
                     _netUpHist[HistoryLen - 1] = Math.Round(netUp / 1024.0, 1);
                 }
 
                 cHist = new double[_histCount];
                 rHist = new double[_histCount];
+                gHist = new double[_histCount];
                 ndHist = new double[_histCount];
                 nuHist = new double[_histCount];
                 Array.Copy(_cpuHist, cHist, _histCount);
                 Array.Copy(_ramHist, rHist, _histCount);
+                Array.Copy(_gpuHist, gHist, _histCount);
                 Array.Copy(_netDownHist, ndHist, _histCount);
                 Array.Copy(_netUpHist, nuHist, _histCount);
             }
@@ -522,6 +700,9 @@ namespace YxPcButler
                 CpuName = _cpuName,
                 CpuCores = _cpuCores,
                 CpuPercent = cpu,
+                GpuName = _gpuName,
+                GpuPercent = gpuPct,
+                GpuAvailable = gpuAvail,
                 RamTotalBytes = ramTotal,
                 RamUsedBytes = ramUsed,
                 RamPercent = ramPct,
@@ -546,6 +727,7 @@ namespace YxPcButler
                 Drives = _cachedDrives,
                 CpuHistory = cHist,
                 RamHistory = rHist,
+                GpuHistory = gHist,
                 NetDownHistoryKB = ndHist,
                 NetUpHistoryKB = nuHist,
             };
@@ -734,6 +916,7 @@ namespace YxPcButler
 
         public void Dispose()
         {
+            _disposed = true;
             if (_timer != null)
             {
                 _timer.Dispose();

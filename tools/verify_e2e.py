@@ -130,8 +130,8 @@ def main():
     # Ping
     c, b, _ = http_req(base + "/api/ping")
     pj = json.loads(b)
-    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.0", f"Bad ping: {pj}"
-    print("[OK] /api/ping v1.2.0 OK")
+    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.1", f"Bad ping: {pj}"
+    print("[OK] /api/ping v1.2.1 OK")
 
     # Auth enforcement
     c, _, _ = http_req(base + "/api/telemetry")
@@ -148,7 +148,8 @@ def main():
     c, b, _ = http_req(base + "/api/telemetry", headers=auth_hdr)
     td = json.loads(b)["data"]
     assert c == 200 and td["RamTotalBytes"] > 0 and len(td["Drives"]) >= 1
-    print(f"[OK] Telemetry: CPU={td['CpuPercent']}%, RAM={td['RamPercent']}%, Drives={len(td['Drives'])}, SelfMem={td['SelfMemBytes']/1048576:.1f}MB")
+    assert "GpuName" in td and "GpuPercent" in td and "GpuAvailable" in td and "GpuHistory" in td, f"Missing GPU fields: {td.keys()}"
+    print(f"[OK] Telemetry: CPU={td['CpuPercent']}%, GPU={td['GpuPercent']}% ({td['GpuName']}, avail={td['GpuAvailable']}), RAM={td['RamPercent']}%, Drives={len(td['Drives'])}, SelfMem={td['SelfMemBytes']/1048576:.1f}MB")
 
     c, b, _ = http_req(base + "/api/health/scan", "POST", b"{}", auth_hdr)
     rep = json.loads(b)["report"]
@@ -162,7 +163,8 @@ def main():
     # Module 2: Processes & Startup + Installed Apps Uninstaller + Real App Icon PNG endpoint
     c, b, _ = http_req(base + "/api/processes", headers=auth_hdr)
     procs = json.loads(b)["processes"]
-    assert c == 200 and len(procs) > 10
+    assert c == 200 and len(procs) > 10 and "GpuPercent" in procs[0], "Processes missing GpuPercent field!"
+    top_gpu = max(procs, key=lambda x: x.get("GpuPercent", 0))
     sample_key = next((p.get("IconKey") for p in procs if p.get("IconKey") and p.get("IconKey") != "default_sys"), "default_sys")
     c_ico, ico_bytes, _ = http_req(base + f"/api/icon.png?key={sample_key}&token={token}")
     assert c_ico == 200 and ico_bytes[:4] == b"\x89PNG", f"Bad icon PNG: {c_ico}, magic={ico_bytes[:4]}"
@@ -172,13 +174,19 @@ def main():
     c, b, _ = http_req(base + "/api/startup", headers=auth_hdr)
     st_items = json.loads(b)["items"]
     assert c == 200 and isinstance(st_items, list)
+    seen_disabled = False
+    for it in st_items:
+        if not it.get("Enabled"):
+            seen_disabled = True
+        else:
+            assert not seen_disabled, f"Enabled startup item appeared after disabled item: {it.get('Name')}"
     c, b, _ = http_req(base + "/api/apps", headers=auth_hdr)
     apps = json.loads(b)["apps"]
     assert c == 200 and len(apps) > 0, "Installed apps list should not be empty!"
     c, b, _ = http_req(base + "/api/apps/uninstall", "POST", json.dumps({"id": "nonexistent_id_e2e"}).encode(),
                        dict(auth_hdr, **{"Content-Type": "application/json"}))
     assert c == 200 and json.loads(b)["ok"] is False, "Invalid uninstall id should be safely rejected!"
-    print(f"[OK] Processes ({len(procs)}), real icon PNG ({sample_key}, {len(ico_bytes)}B), Startup ({len(st_items)}), Installed Apps ({len(apps)})")
+    print(f"[OK] Processes ({len(procs)}, top GPU: {top_gpu['Name']} {top_gpu.get('GpuPercent',0)}%), real icon PNG ({sample_key}, {len(ico_bytes)}B), Startup ({len(st_items)}, disabled sorted last), Installed Apps ({len(apps)})")
 
     # Module 2.5: Protection status + Toolbox DNS flush + Duplicate file scanner
     c, b, _ = http_req(base + "/api/protection/status", headers=auth_hdr)
@@ -187,6 +195,29 @@ def main():
     c, b, _ = http_req(base + "/api/tools/run", "POST", json.dumps({"tool": "dns_flush"}).encode(),
                        dict(auth_hdr, **{"Content-Type": "application/json"}))
     assert c == 200 and json.loads(b)["ok"] is True, f"dns_flush failed: {b}"
+    # Verify built-in full-screen AVI/MJPG recorder (start -> 1.3s -> stop -> validate header -> cleanup)
+    import time
+    vid_dir = os.path.join(os.path.expanduser("~"), "Videos", "yxPcButler")
+    before_avis = set(os.listdir(vid_dir)) if os.path.isdir(vid_dir) else set()
+    c, b, _ = http_req(base + "/api/tools/run", "POST", json.dumps({"tool": "record"}).encode(),
+                       dict(auth_hdr, **{"Content-Type": "application/json"}))
+    assert c == 200 and json.loads(b)["ok"] is True, f"record start failed: {b}"
+    time.sleep(1.3)
+    c, b, _ = http_req(base + "/api/tools/run", "POST", json.dumps({"tool": "record"}).encode(),
+                       dict(auth_hdr, **{"Content-Type": "application/json"}))
+    assert c == 200 and json.loads(b)["ok"] is True, f"record stop failed: {b}"
+    after_avis = set(os.listdir(vid_dir)) if os.path.isdir(vid_dir) else set()
+    new_avis = sorted(after_avis - before_avis)
+    assert len(new_avis) == 1 and new_avis[0].endswith(".avi"), f"Expected 1 new AVI, got {new_avis}"
+    avi_path = os.path.join(vid_dir, new_avis[0])
+    try:
+        avi_data = open(avi_path, "rb").read()
+        assert avi_data[:4] == b"RIFF" and avi_data[8:12] == b"AVI " and b"MJPG" in avi_data[:300] and b"idx1" in avi_data, "Invalid AVI/MJPG structure!"
+        assert len(avi_data) > 20 * 1024, f"AVI too small: {len(avi_data)}"
+        print(f"[OK] Full-screen AVI/MJPG recorder verified ({len(avi_data)//1024} KB)")
+    finally:
+        try: os.remove(avi_path)
+        except OSError: pass
     import tempfile, shutil
     tmp_dup = tempfile.mkdtemp(prefix="yxdup_")
     try:
@@ -205,9 +236,17 @@ def main():
                            dict(auth_hdr, **{"Content-Type": "application/json"}))
         dup_res = json.loads(b)["result"]
         assert c == 200 and len(dup_res["Groups"]) == 1 and len(dup_res["Groups"][0]["Paths"]) == 2
+        # Test one-click delete copies (keeps 1 original, trashes the copy to Recycle Bin)
+        c, b, _ = http_req(base + "/api/duplicates/delete-copies", "POST",
+                           json.dumps({"groups": dup_res["Groups"]}).encode(),
+                           dict(auth_hdr, **{"Content-Type": "application/json"}))
+        del_res = json.loads(b)["result"]
+        assert c == 200 and del_res["DeletedCount"] == 1 and del_res["FreedBytes"] >= 1200 * 1024, f"Bad delete-copies: {b}"
+        remaining = [p for p in dup_res["Groups"][0]["Paths"] if os.path.exists(p)]
+        assert len(remaining) == 1, f"Expected 1 original kept, found {remaining}"
     finally:
         shutil.rmtree(tmp_dup, ignore_errors=True)
-    print("[OK] Protection status, Toolbox dns_flush & SHA-256 duplicate detection passed")
+    print("[OK] Protection status, Toolbox dns_flush, SHA-256 duplicate scan & one-click delete-copies passed")
 
     # Module 3: Junk & Large Files
     c, b, _ = http_req(base + "/api/junk/scan", "POST", b"{}", auth_hdr)

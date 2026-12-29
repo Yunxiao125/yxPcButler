@@ -21,7 +21,7 @@ namespace YxPcButler
 {
     public class MainWindow : Window
     {
-        public const string AppVersion = "1.2.0";
+        public const string AppVersion = "1.2.1";
         private const double NormalWidth = 439.0;
         private const double NormalHeight = 604.0;
 
@@ -68,6 +68,7 @@ namespace YxPcButler
         // Page 1 (Default): 进程 / 自启 / 卸载 (proc)
         private readonly RingGaugeControl _pRamRing = new RingGaugeControl(54, 5.2, 12.5);
         private readonly RingGaugeControl _pCpuRing = new RingGaugeControl(54, 5.2, 12.5);
+        private readonly RingGaugeControl _pGpuRing = new RingGaugeControl(54, 5.2, 12.5);
         private readonly RingGaugeControl _pDiskRing = new RingGaugeControl(54, 5.2, 12.5);
         private readonly VerticalCapsuleGauge _pRamCap = new VerticalCapsuleGauge("内存", 28, 13.5);
         private readonly VerticalCapsuleGauge _pTempCap = new VerticalCapsuleGauge("临时文件", 28, 13.5);
@@ -107,12 +108,16 @@ namespace YxPcButler
         private readonly StackPanel _issuesPanel = new StackPanel();
         private readonly RingGaugeControl _hCpuRing = new RingGaugeControl(52, 5.5, 12);
         private readonly RingGaugeControl _hMemRing = new RingGaugeControl(52, 5.5, 12);
+        private readonly RingGaugeControl _hGpuRing = new RingGaugeControl(52, 5.5, 12);
         private readonly Polyline _cpuLine = new Polyline();
         private readonly Polygon _cpuArea = new Polygon();
         private readonly Polyline _ramLine = new Polyline();
         private readonly Polygon _ramArea = new Polygon();
+        private readonly Polyline _gpuLine = new Polyline();
+        private readonly Polygon _gpuArea = new Polygon();
         private readonly TextBlock _cpuSubText = new TextBlock();
         private readonly TextBlock _ramSubText = new TextBlock();
+        private readonly TextBlock _gpuSubText = new TextBlock();
         private readonly TextBlock _netDownText = new TextBlock();
         private readonly TextBlock _netUpText = new TextBlock();
         private readonly TextBlock _diskIoText = new TextBlock();
@@ -165,10 +170,15 @@ namespace YxPcButler
         private readonly StackPanel _dupListPanel = new StackPanel();
         private Button _btnDupScan;
         private Button _btnDupCancel;
+        private Button _btnDupDeleteAll;
+        private List<DuplicateGroupDto> _dupGroups = new List<DuplicateGroupDto>();
         private CancellationTokenSource _dupCts;
 
         // Page 5: 工具箱 (tools)
         private readonly CheckBox _widgetToggleCheck = new CheckBox();
+        private TextBlock _recTileLabel;
+        private Border _recTileBorder;
+        private readonly DispatcherTimer _recUiTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.0) };
         private readonly TextBox _scNameBox = new TextBox();
         private readonly TextBox _scTargetBox = new TextBox();
         private readonly StackPanel _customShortcutsPanel = new StackPanel();
@@ -296,7 +306,7 @@ namespace YxPcButler
             _widget = widget;
             if (_widget != null)
             {
-                _widget.ApplyPalette(ThemeManager.GetPalette(_cfg.Theme));
+                _widget.ApplyTheme(_cfg.Theme, _cfg.FontKey, _cfg.CustomTextColor);
                 _widget.HideRequested += () => SetFloatingWidgetVisible(false);
             }
         }
@@ -741,25 +751,35 @@ namespace YxPcButler
             hero.Margin = new Thickness(0, 0, 0, 6);
             StackPanel hs = new StackPanel();
 
-            // Compact top row: 3 Rings + 2 Vertical Capsules in one sleek horizontal band for 439px width!
-            Grid topBand = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            topBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            topBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            topBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            topBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.05, GridUnitType.Star) });
-            topBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.3, GridUnitType.Star) });
-            UIElement r1 = WrapRingWithCaption(_pRamRing, "内存"); Grid.SetColumn(r1, 0); topBand.Children.Add(r1);
-            UIElement r2 = WrapRingWithCaption(_pCpuRing, "CPU"); Grid.SetColumn(r2, 1); topBand.Children.Add(r2);
-            UIElement r3 = WrapRingWithCaption(_pDiskRing, "系统盘"); Grid.SetColumn(r3, 2); topBand.Children.Add(r3);
-            _pRamCap.HorizontalAlignment = HorizontalAlignment.Center; Grid.SetColumn(_pRamCap, 3); topBand.Children.Add(_pRamCap);
-            _pTempCap.HorizontalAlignment = HorizontalAlignment.Center; Grid.SetColumn(_pTempCap, 4); topBand.Children.Add(_pTempCap);
-            hs.Children.Add(topBand);
+            // Row 1: 4 balanced rings (内存 / CPU / GPU / 系统盘)
+            Grid ringsBand = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            ringsBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            ringsBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            ringsBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            ringsBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            UIElement r1 = WrapRingWithCaption(_pRamRing, "内存"); Grid.SetColumn(r1, 0); ringsBand.Children.Add(r1);
+            UIElement r2 = WrapRingWithCaption(_pCpuRing, "CPU"); Grid.SetColumn(r2, 1); ringsBand.Children.Add(r2);
+            UIElement r3 = WrapRingWithCaption(_pGpuRing, "GPU"); Grid.SetColumn(r3, 2); ringsBand.Children.Add(r3);
+            UIElement r4 = WrapRingWithCaption(_pDiskRing, "系统盘"); Grid.SetColumn(r4, 3); ringsBand.Children.Add(r4);
+            hs.Children.Add(ringsBand);
+
+            // Row 2: Vertical Capsules + Microsoft PC Manager style inline Boost button
+            Grid actionBand = new Grid();
+            actionBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.95, GridUnitType.Star) });
+            actionBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
+            actionBand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
+            _pRamCap.HorizontalAlignment = HorizontalAlignment.Left; _pRamCap.Margin = new Thickness(4, 0, 0, 0); Grid.SetColumn(_pRamCap, 0); actionBand.Children.Add(_pRamCap);
+            _pTempCap.HorizontalAlignment = HorizontalAlignment.Left; Grid.SetColumn(_pTempCap, 1); actionBand.Children.Add(_pTempCap);
 
             _pBoostBtn = MakePrimaryButton("立即加速", (s, e) => RunQuickOptimize());
-            _pBoostBtn.Height = 32;
-            _pBoostBtn.FontSize = 13.5;
+            _pBoostBtn.Height = 33;
+            _pBoostBtn.FontSize = 13;
+            _pBoostBtn.Padding = new Thickness(8, 0, 8, 0);
             _pBoostBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-            hs.Children.Add(_pBoostBtn);
+            _pBoostBtn.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(_pBoostBtn, 2);
+            actionBand.Children.Add(_pBoostBtn);
+            hs.Children.Add(actionBand);
             hero.Child = hs;
             Grid.SetRow(hero, 0);
             g.Children.Add(hero);
@@ -815,7 +835,7 @@ namespace YxPcButler
             Button rf = MakeButton("↻", false, (s, e) => RefreshProcesses());
             rf.Padding = new Thickness(7, 3, 7, 3); rf.FontSize = 11.5; DockPanel.SetDock(rf, Dock.Right); top.Children.Add(rf);
             _procSortBox.Template = _darkComboTpl; _procSortBox.Width = 74; _procSortBox.FontSize = 11; _procSortBox.Margin = new Thickness(0, 0, 4, 0);
-            _procSortBox.Items.Add("按内存"); _procSortBox.Items.Add("按CPU"); _procSortBox.SelectedIndex = 0;
+            _procSortBox.Items.Add("按内存"); _procSortBox.Items.Add("按CPU"); _procSortBox.Items.Add("按GPU"); _procSortBox.SelectedIndex = 0;
             _procSortBox.SelectionChanged += (s, e) => RenderProcesses();
             DockPanel.SetDock(_procSortBox, Dock.Right); top.Children.Add(_procSortBox);
             _filterAppsBtn = MakeButton("应用", false, (s, e) => { _onlyAppsFilter = true; SyncProcFilterBtns(); RenderProcesses(); });
@@ -958,12 +978,19 @@ namespace YxPcButler
         {
             string kw = (_procSearchBox.Text ?? "").Trim().ToLowerInvariant();
             bool byCpu = (_procSortBox.SelectedIndex == 1);
+            bool byGpu = (_procSortBox.SelectedIndex == 2);
             List<ProcessItemDto> items = _procCache.Where(p =>
                 (!_onlyAppsFilter || p.Category == "应用") &&
                 (string.IsNullOrEmpty(kw) || (p.Name + " " + p.Title).ToLowerInvariant().Contains(kw))).ToList();
             double maxMem = 128.0;
-            for (int i = 0; i < items.Count; i++) if (items[i].MemMB > maxMem) maxMem = items[i].MemMB;
-            if (byCpu) items.Sort((a, b) => b.CpuPercent.CompareTo(a.CpuPercent));
+            double maxGpu = 10.0;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].MemMB > maxMem) maxMem = items[i].MemMB;
+                if (items[i].GpuPercent > maxGpu) maxGpu = items[i].GpuPercent;
+            }
+            if (byGpu) items.Sort((a, b) => { int c = b.GpuPercent.CompareTo(a.GpuPercent); return c != 0 ? c : b.MemMB.CompareTo(a.MemMB); });
+            else if (byCpu) items.Sort((a, b) => { int c = b.CpuPercent.CompareTo(a.CpuPercent); return c != 0 ? c : b.MemMB.CompareTo(a.MemMB); });
             else items.Sort((a, b) => b.MemMB.CompareTo(a.MemMB));
 
             int appCnt = 0;
@@ -1003,19 +1030,27 @@ namespace YxPcButler
                 }
 
                 StackPanel memBox = new StackPanel { Width = 66, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 2, 0) };
-                TextBlock memTxt = new TextBlock { Text = p.MemMB.ToString("F0") + "M", FontSize = 11.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right };
+                string metricText = byGpu ? string.Format("GPU {0:F1}%", p.GpuPercent) : (byCpu ? string.Format("CPU {0:F1}%", p.CpuPercent) : (p.MemMB.ToString("F0") + "M"));
+                double barRatio = byGpu ? Math.Min(1.0, p.GpuPercent / maxGpu) : (byCpu ? Math.Min(1.0, p.CpuPercent / 50.0) : Math.Min(1.0, p.MemMB / maxMem));
+                bool isWarn = byGpu ? (p.GpuPercent >= 25.0) : (byCpu ? (p.CpuPercent >= 25.0) : (p.MemMB > 500));
+                TextBlock memTxt = new TextBlock { Text = metricText, FontSize = (byGpu || byCpu) ? 10.5 : 11.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right };
                 memTxt.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush"); memBox.Children.Add(memTxt);
                 Border barTrack = new Border { Height = 4, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 2, 0, 0) };
                 barTrack.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
-                Border barFill = new Border { Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(4, 66.0 * Math.Min(1.0, p.MemMB / maxMem)) };
-                barFill.SetResourceReference(Border.BackgroundProperty, p.MemMB > 500 ? "WarnBrush" : "CapsuleFillBrush");
+                Border barFill = new Border { Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, Width = Math.Max(4, 66.0 * barRatio) };
+                barFill.SetResourceReference(Border.BackgroundProperty, isWarn ? "WarnBrush" : "CapsuleFillBrush");
                 barTrack.Child = barFill; memBox.Children.Add(barTrack);
                 DockPanel.SetDock(memBox, Dock.Right); dp.Children.Add(memBox);
 
                 StackPanel info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 TextBlock title = new TextBlock { Text = string.IsNullOrEmpty(p.Title) ? p.Name : p.Title, FontSize = 12.2, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
                 title.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush"); info.Children.Add(title);
-                TextBlock sub = new TextBlock { Text = string.Format("{0} · CPU {1:F1}%", p.Name, p.CpuPercent), FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis };
+                string subInfo = byGpu
+                    ? string.Format("{0} · {1:F0}M · CPU {2:F1}%", p.Name, p.MemMB, p.CpuPercent)
+                    : (byCpu
+                        ? string.Format("{0} · {1:F0}M · GPU {2:F1}%", p.Name, p.MemMB, p.GpuPercent)
+                        : string.Format("CPU {0:F1}% · GPU {1:F1}%", p.CpuPercent, p.GpuPercent));
+                TextBlock sub = new TextBlock { Text = subInfo, FontSize = 9.8, TextTrimming = TextTrimming.CharacterEllipsis };
                 sub.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); info.Children.Add(sub);
                 dp.Children.Add(info); row.Child = dp; _procListPanel.Children.Add(row);
             }
@@ -1211,6 +1246,7 @@ namespace YxPcButler
 
             sp.Children.Add(MakeRingChartCard("CPU 实时曲线", _hCpuRing, _cpuSubText, _cpuLine, _cpuArea));
             sp.Children.Add(MakeRingChartCard("内存实时曲线", _hMemRing, _ramSubText, _ramLine, _ramArea));
+            sp.Children.Add(MakeRingChartCard("GPU 实时曲线", _hGpuRing, _gpuSubText, _gpuLine, _gpuArea));
 
             Border ioCard = MakeCard();
             UniformGrid ug = new UniformGrid { Columns = 3 };
@@ -1439,6 +1475,7 @@ namespace YxPcButler
             Grid dg = new Grid();
             dg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             dg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            dg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             dg.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             DockPanel dRow1 = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
             _dupMinBox.Template = _darkComboTpl; _dupMinBox.Width = 86; _dupMinBox.Items.Add("≥ 1MB"); _dupMinBox.Items.Add("≥ 5MB"); _dupMinBox.Items.Add("≥ 20MB"); _dupMinBox.SelectedIndex = 0;
@@ -1448,9 +1485,13 @@ namespace YxPcButler
             DockPanel dRow2 = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
             _btnDupCancel = MakeButton("取消", false, (s, e) => { if (_dupCts != null) _dupCts.Cancel(); }); _btnDupCancel.IsEnabled = false; _btnDupCancel.Padding = new Thickness(10, 4, 10, 4); DockPanel.SetDock(_btnDupCancel, Dock.Right); dRow2.Children.Add(_btnDupCancel);
             _btnDupScan = MakePrimaryButton("扫描重复文件", (s, e) => RunDupScan()); _btnDupScan.Padding = new Thickness(12, 4, 12, 4); _btnDupScan.Margin = new Thickness(0, 0, 6, 0); DockPanel.SetDock(_btnDupScan, Dock.Right); dRow2.Children.Add(_btnDupScan);
-            _dupStatText.Text = "SHA-256 精确去重"; _dupStatText.FontSize = 11.2; _dupStatText.VerticalAlignment = VerticalAlignment.Center; _dupStatText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); dRow2.Children.Add(_dupStatText);
+            _dupStatText.Text = "SHA-256 精确去重"; _dupStatText.FontSize = 11; _dupStatText.TextTrimming = TextTrimming.CharacterEllipsis; _dupStatText.VerticalAlignment = VerticalAlignment.Center; _dupStatText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); dRow2.Children.Add(_dupStatText);
             Grid.SetRow(dRow2, 1); dg.Children.Add(dRow2);
-            ScrollViewer ds = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; ds.Content = _dupListPanel; Grid.SetRow(ds, 2); dg.Children.Add(ds);
+            _btnDupDeleteAll = MakePrimaryButton("一键删除所有重复副本", (s, e) => RunDupDeleteAll());
+            _btnDupDeleteAll.Height = 29; _btnDupDeleteAll.FontSize = 11.8; _btnDupDeleteAll.Margin = new Thickness(0, 0, 0, 6);
+            _btnDupDeleteAll.Visibility = Visibility.Collapsed;
+            Grid.SetRow(_btnDupDeleteAll, 2); dg.Children.Add(_btnDupDeleteAll);
+            ScrollViewer ds = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; ds.Content = _dupListPanel; Grid.SetRow(ds, 3); dg.Children.Add(ds);
             dCard.Child = dg; _dupSubPanel.Children.Add(dCard);
 
             host.Children.Add(_junkSubPanel); host.Children.Add(_largeSubPanel); host.Children.Add(_dupSubPanel);
@@ -1493,6 +1534,8 @@ namespace YxPcButler
             if (_dupCts != null) _dupCts.Cancel();
             _dupCts = new CancellationTokenSource();
             _btnDupScan.IsEnabled = false; _btnDupCancel.IsEnabled = true;
+            _btnDupDeleteAll.Visibility = Visibility.Collapsed;
+            _dupGroups.Clear();
             _dupStatText.Text = "正在比对哈希…"; _dupListPanel.Children.Clear();
 
             _butler.ScanDuplicateFilesAsync(root, minBytes, _dupCts.Token, (seen) =>
@@ -1505,44 +1548,125 @@ namespace YxPcButler
                     _btnDupScan.IsEnabled = true; _btnDupCancel.IsEnabled = false;
                     if (t.Status != TaskStatus.RanToCompletion || t.Result == null) return;
                     DuplicateScanResultDto r = t.Result;
-                    _dupStatText.Text = string.Format("{0} · {1} 组重复 · 可省 {2}", r.Cancelled ? "已取消" : "完成", r.Groups.Count, FormatUtil.Bytes(r.TotalWastedBytes));
-                    if (r.Groups.Count == 0)
+                    _dupGroups = r.Groups ?? new List<DuplicateGroupDto>();
+                    _dupStatText.Text = string.Format("{0} · {1} 组重复 · 可省 {2}", r.Cancelled ? "已取消" : "完成", _dupGroups.Count, FormatUtil.Bytes(r.TotalWastedBytes));
+                    RenderDuplicateGroups();
+                }));
+            });
+        }
+
+        private void RenderDuplicateGroups()
+        {
+            _dupListPanel.Children.Clear();
+            int extraCount = 0;
+            long wastedBytes = 0;
+            for (int i = 0; i < _dupGroups.Count; i++)
+            {
+                if (_dupGroups[i].Paths != null && _dupGroups[i].Paths.Count > 1)
+                {
+                    extraCount += (_dupGroups[i].Paths.Count - 1);
+                    wastedBytes += _dupGroups[i].FileSizeBytes * (_dupGroups[i].Paths.Count - 1);
+                }
+            }
+
+            if (extraCount > 0)
+            {
+                _btnDupDeleteAll.Content = string.Format("一键删除全部副本 ({0} 份 · 可省 {1})", extraCount, FormatUtil.Bytes(wastedBytes));
+                _btnDupDeleteAll.Visibility = Visibility.Visible;
+                _btnDupDeleteAll.IsEnabled = true;
+            }
+            else
+            {
+                _btnDupDeleteAll.Visibility = Visibility.Collapsed;
+            }
+
+            if (_dupGroups.Count == 0)
+            {
+                TextBlock em = new TextBlock { Text = "未发现精确重复文件。", FontSize = 11.5, Margin = new Thickness(4, 8, 4, 4) };
+                em.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush"); _dupListPanel.Children.Add(em); return;
+            }
+            for (int i = 0; i < _dupGroups.Count; i++)
+            {
+                DuplicateGroupDto grp = _dupGroups[i];
+                if (grp.Paths == null || grp.Paths.Count < 2) continue;
+                Border card = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 6, 2, 6) };
+                card.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                StackPanel gs = new StackPanel();
+                TextBlock hd = new TextBlock { Text = string.Format("{0} ({1} 份 · 各 {2})", System.IO.Path.GetFileName(grp.Paths[0]), grp.Paths.Count, FormatUtil.Bytes(grp.FileSizeBytes)), FontSize = 11.8, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
+                hd.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush"); gs.Children.Add(hd);
+                for (int j = 0; j < grp.Paths.Count; j++)
+                {
+                    string fp = grp.Paths[j];
+                    DockPanel pRow = new DockPanel { Margin = new Thickness(0, 2, 0, 1) };
+                    if (j == 0)
                     {
-                        TextBlock em = new TextBlock { Text = "未发现精确重复文件。", FontSize = 11.5, Margin = new Thickness(4, 8, 4, 4) };
-                        em.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush"); _dupListPanel.Children.Add(em); return;
+                        TextBlock keep = new TextBlock { Text = "保留", FontSize = 10, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                        keep.SetResourceReference(TextBlock.ForegroundProperty, "GoodBrush"); DockPanel.SetDock(keep, Dock.Right); pRow.Children.Add(keep);
                     }
-                    for (int i = 0; i < r.Groups.Count; i++)
+                    else
                     {
-                        DuplicateGroupDto grp = r.Groups[i];
-                        Border card = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 6, 2, 6) };
-                        card.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-                        StackPanel gs = new StackPanel();
-                        TextBlock hd = new TextBlock { Text = string.Format("{0} ({1} 份 · 各 {2})", System.IO.Path.GetFileName(grp.Paths[0]), grp.Paths.Count, FormatUtil.Bytes(grp.FileSizeBytes)), FontSize = 11.8, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
-                        hd.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush"); gs.Children.Add(hd);
-                        for (int j = 0; j < grp.Paths.Count; j++)
+                        Button del = MakeButton("删副本", false, (s, e) =>
                         {
-                            string fp = grp.Paths[j];
-                            DockPanel pRow = new DockPanel { Margin = new Thickness(0, 2, 0, 1) };
-                            if (j == 0)
+                            if (MessageBox.Show("将此重复副本移入回收站？\n" + fp, "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                            string msg;
+                            if (SystemButler.TrashLargeFile(fp, out msg))
                             {
-                                TextBlock keep = new TextBlock { Text = "保留", FontSize = 10, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-                                keep.SetResourceReference(TextBlock.ForegroundProperty, "GoodBrush"); DockPanel.SetDock(keep, Dock.Right); pRow.Children.Add(keep);
+                                grp.Paths.Remove(fp);
+                                if (grp.Paths.Count < 2) _dupGroups.Remove(grp);
+                                RenderDuplicateGroups();
                             }
-                            else
-                            {
-                                Button del = MakeButton("删副本", false, (s, e) =>
-                                {
-                                    if (MessageBox.Show("将此重复副本移入回收站？\n" + fp, "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-                                    string msg; if (SystemButler.TrashLargeFile(fp, out msg)) gs.Children.Remove(pRow); ShowToast(msg);
-                                });
-                                del.Padding = new Thickness(6, 1, 6, 1); del.FontSize = 10; Margin = new Thickness(6, 0, 0, 0);
-                                DockPanel.SetDock(del, Dock.Right); pRow.Children.Add(del);
-                            }
-                            TextBlock pt = new TextBlock { Text = fp, FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-                            pt.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); pRow.Children.Add(pt);
-                            gs.Children.Add(pRow);
-                        }
-                        card.Child = gs; _dupListPanel.Children.Add(card);
+                            ShowToast(msg);
+                        });
+                        del.Padding = new Thickness(6, 1, 6, 1); del.FontSize = 10; del.Margin = new Thickness(6, 0, 0, 0);
+                        DockPanel.SetDock(del, Dock.Right); pRow.Children.Add(del);
+                    }
+                    TextBlock pt = new TextBlock { Text = fp, FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                    pt.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); pRow.Children.Add(pt);
+                    gs.Children.Add(pRow);
+                }
+                card.Child = gs; _dupListPanel.Children.Add(card);
+            }
+        }
+
+        private void RunDupDeleteAll()
+        {
+            if (_dupGroups == null || _dupGroups.Count == 0) return;
+            int copies = 0;
+            long wasted = 0;
+            for (int i = 0; i < _dupGroups.Count; i++)
+            {
+                if (_dupGroups[i].Paths != null && _dupGroups[i].Paths.Count > 1)
+                {
+                    int c = _dupGroups[i].Paths.Count - 1;
+                    copies += c;
+                    wasted += _dupGroups[i].FileSizeBytes * c;
+                }
+            }
+            if (copies == 0) return;
+            string prompt = string.Format("共 {0} 组重复文件，将保留每组 1 份原件，把其余 {1} 份副本（预计释放 {2}）全部移入回收站。\n\n确定继续？", _dupGroups.Count, copies, FormatUtil.Bytes(wasted));
+            if (MessageBox.Show(prompt, "确认一键删除副本", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+
+            _btnDupDeleteAll.IsEnabled = false;
+            _btnDupScan.IsEnabled = false;
+            _dupStatText.Text = "正在移入回收站…";
+            List<DuplicateGroupDto> snapshot = new List<DuplicateGroupDto>(_dupGroups);
+            Task.Factory.StartNew(() => SystemButler.TrashDuplicateCopies(snapshot)).ContinueWith(t =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _btnDupScan.IsEnabled = true;
+                    if (t.Status == TaskStatus.RanToCompletion && t.Result != null)
+                    {
+                        DuplicateDeleteCopiesResultDto dr = t.Result;
+                        _dupGroups.Clear();
+                        RenderDuplicateGroups();
+                        _dupStatText.Text = string.Format("已清理 {0} 份副本 · 释放 {1}", dr.DeletedCount, FormatUtil.Bytes(dr.FreedBytes));
+                        ShowToast(string.Format("已将 {0} 份重复副本移入回收站，释放 {1}" + (dr.FailedCount > 0 ? ("（" + dr.FailedCount + " 份跳过）") : ""), dr.DeletedCount, FormatUtil.Bytes(dr.FreedBytes)));
+                    }
+                    else
+                    {
+                        _btnDupDeleteAll.IsEnabled = true;
+                        ShowToast("批量删除失败，请重试");
                     }
                 }));
             });
@@ -1592,8 +1716,44 @@ namespace YxPcButler
                 gi.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
                 TextBlock lb = new TextBlock { Text = label, FontSize = 11.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0) };
                 lb.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+                if (tid == "record") { _recTileLabel = lb; _recTileBorder = cell; }
                 cs.Children.Add(gi); cs.Children.Add(lb); cell.Child = cs; tg.Children.Add(cell);
             }
+            _recUiTimer.Tick += (s, e) =>
+            {
+                if (ScreenRecorder.IsRecording && _recTileLabel != null)
+                {
+                    int sec = ScreenRecorder.ElapsedSeconds;
+                    _recTileLabel.Text = string.Format("停止 {0:D2}:{1:D2}", sec / 60, sec % 60);
+                }
+                else
+                {
+                    _recUiTimer.Stop();
+                }
+            };
+            ScreenRecorder.StateChanged += (isRec, info) =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (isRec)
+                    {
+                        if (_recTileLabel != null) { _recTileLabel.Text = "停止 00:00"; _recTileLabel.SetResourceReference(TextBlock.ForegroundProperty, "BadBrush"); }
+                        if (_recTileBorder != null) _recTileBorder.SetResourceReference(Border.BorderBrushProperty, "BadBrush");
+                        _recUiTimer.Start();
+                    }
+                    else
+                    {
+                        _recUiTimer.Stop();
+                        if (_recTileLabel != null) { _recTileLabel.Text = "屏幕录屏"; _recTileLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush"); }
+                        if (_recTileBorder != null) _recTileBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                        if (!string.IsNullOrEmpty(info) && File.Exists(info))
+                        {
+                            ShowToast("全屏录屏已保存：" + System.IO.Path.GetFileName(info));
+                            if (IsVisible) SystemButler.RevealInExplorer(info);
+                        }
+                    }
+                }));
+            };
             gridCard.Child = tg; sp.Children.Add(gridCard);
 
             Border wCard = MakeCard();
@@ -1850,6 +2010,9 @@ namespace YxPcButler
             string ramDetail = string.Format("{0:F1}G", d.RamUsedBytes / 1073741824.0);
             _pRamRing.SetValue(d.RamPercent, ramShort, ramDetail, false);
             _pCpuRing.SetValue(d.CpuPercent, string.Format("{0:F0}%", d.CpuPercent), d.CpuCores + "核", false);
+            string gpuShort = d.GpuAvailable ? string.Format("{0:F0}%", d.GpuPercent) : "--";
+            string gpuSub = ShortGpuTag(d.GpuName);
+            _pGpuRing.SetValue(d.GpuAvailable ? d.GpuPercent : 0, gpuShort, gpuSub, false);
             _pRamCap.SetValue(d.RamPercent, ramShort, "内存");
 
             double tempPct = Math.Min(100, (d.TempJunkBytes / (2.0 * 1073741824.0)) * 100.0);
@@ -1860,8 +2023,10 @@ namespace YxPcButler
 
             _hCpuRing.SetValue(d.CpuPercent, string.Format("{0:F0}%", d.CpuPercent), "", false);
             _hMemRing.SetValue(d.RamPercent, ramShort, "", false);
+            _hGpuRing.SetValue(d.GpuAvailable ? d.GpuPercent : 0, gpuShort, "", false);
             _cpuSubText.Text = d.CpuCores + " 核 · " + d.CpuName;
             _ramSubText.Text = FormatUtil.Bytes((long)d.RamUsedBytes) + " / " + FormatUtil.Bytes((long)d.RamTotalBytes);
+            _gpuSubText.Text = string.IsNullOrEmpty(d.GpuName) ? "GPU 引擎" : d.GpuName;
 
             _netDownText.Text = FormatUtil.Speed(d.NetDownBytesPerSec);
             _netUpText.Text = FormatUtil.Speed(d.NetUpBytesPerSec);
@@ -1886,6 +2051,7 @@ namespace YxPcButler
 
             UpdateAreaChart(_cpuLine, _cpuArea, d.CpuHistory);
             UpdateAreaChart(_ramLine, _ramArea, d.RamHistory);
+            UpdateAreaChart(_gpuLine, _gpuArea, d.GpuHistory);
 
             _drivesRingPanel.Children.Clear();
             for (int i = 0; i < d.Drives.Count; i++)
@@ -1934,22 +2100,68 @@ namespace YxPcButler
             });
         }
 
+        private static string ShortGpuTag(string gpuName)
+        {
+            if (string.IsNullOrEmpty(gpuName)) return "3D";
+            string g = gpuName.ToLowerInvariant();
+            if (g.Contains("radeon")) return "AMD";
+            if (g.Contains("nvidia") || g.Contains("geforce") || g.Contains("rtx") || g.Contains("gtx")) return "NV";
+            if (g.Contains("intel") || g.Contains("iris") || g.Contains("arc") || g.Contains("uhd")) return "Intel";
+            return "3D";
+        }
+
+        private UIElement MakeSpinButtonContent(string text)
+        {
+            StackPanel sp = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            Brush fg = (Resources["PrimaryFgBrush"] as Brush) ?? Brushes.White;
+            SpinIndicatorControl spin = new SpinIndicatorControl(14, 2.2, fg) { Margin = new Thickness(0, 0, 6, 0) };
+            sp.Children.Add(spin);
+            sp.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+            return sp;
+        }
+
+        private void SetBoostSpinning(bool spinning)
+        {
+            _pRamRing.SetSpinning(spinning);
+            _pCpuRing.SetSpinning(spinning);
+            _pGpuRing.SetSpinning(spinning);
+            _pDiskRing.SetSpinning(spinning);
+            _scoreRing.SetSpinning(spinning);
+            if (_widget != null) _widget.SetSpinning(spinning);
+
+            _pBoostBtn.IsEnabled = !spinning;
+            _btnHealthOpt.IsEnabled = !spinning;
+            if (spinning)
+            {
+                _pBoostBtn.Content = MakeSpinButtonContent("加速中…");
+                _btnHealthOpt.Content = MakeSpinButtonContent("加速中…");
+            }
+            else
+            {
+                _pBoostBtn.Content = "立即加速";
+                _btnHealthOpt.Content = "一键加速";
+            }
+        }
+
         private void RunQuickOptimize()
         {
-            _pBoostBtn.IsEnabled = false; _btnHealthOpt.IsEnabled = false;
+            SetBoostSpinning(true);
             ShowToast("正在释放空闲内存并清理过期临时文件…");
+            DateTime start = DateTime.UtcNow;
             Task.Factory.StartNew(() =>
             {
                 JunkCleanResultDto c = _butler.CleanJunkAsync(new string[] { "temp" }).Result;
                 long freed = Win32.OptimizeSystemMemory();
                 _telemetry.TriggerMetaRefresh();
                 HealthReportDto r = _telemetry.RunHealthCheckAsync(_butler).Result;
+                double ms = (DateTime.UtcNow - start).TotalMilliseconds;
+                if (ms < 1350) Thread.Sleep((int)(1350 - ms));
                 return Tuple.Create(c.FreedBytes, freed, r);
             }).ContinueWith(t =>
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    _pBoostBtn.IsEnabled = true; _btnHealthOpt.IsEnabled = true;
+                    SetBoostSpinning(false);
                     if (t.Status == TaskStatus.RanToCompletion)
                     {
                         RenderHealthReport(t.Result.Item3);
@@ -2147,7 +2359,7 @@ namespace YxPcButler
         {
             ThemeManager.Apply(Resources, _cfg.Theme, _cfg.FontKey, _cfg.CustomTextColor);
             _yxWatermark.SetThemeAndFont(_cfg.Theme, _cfg.FontKey, _cfg.CustomTextColor);
-            if (_widget != null) _widget.ApplyPalette(ThemeManager.GetPalette(_cfg.Theme));
+            if (_widget != null) _widget.ApplyTheme(_cfg.Theme, _cfg.FontKey, _cfg.CustomTextColor);
             SyncAppearanceButtons(); SwitchPage(_activePage); SwitchProcSub(_procSubMode); ApplyTelemetryToUi(_telemetry.Latest);
         }
 
@@ -2188,6 +2400,7 @@ namespace YxPcButler
         private void QuitApp()
         {
             _isQuitting = true;
+            try { if (ScreenRecorder.IsRecording) { string m, p; ScreenRecorder.StopRecording(out m, out p); } } catch { }
             try { if (_widget != null) _widget.Close(); } catch { }
             try { _tray.Visible = false; _tray.Dispose(); } catch { }
             try { _protection.Dispose(); } catch { }

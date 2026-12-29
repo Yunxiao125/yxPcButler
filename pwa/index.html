@@ -104,12 +104,17 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .sub { font-size: 11px; color: var(--muted); }
 
 /* Rings & Vertical Capsule Bars */
-.ring-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; text-align: center; }
-.svg-ring { position: relative; width: 72px; height: 72px; margin: 0 auto; }
-.svg-ring svg { transform: rotate(-90deg); width: 72px; height: 72px; }
+.ring-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; text-align: center; }
+.svg-ring { position: relative; width: 64px; height: 64px; margin: 0 auto; }
+.svg-ring svg { transform: rotate(-90deg); width: 64px; height: 64px; }
+.svg-ring.spinning svg { animation: yxSpinRing .78s linear infinite; }
+.svg-ring.spinning circle[id] { stroke-dasharray: 62 188.5 !important; stroke-dashoffset: 0 !important; }
+@keyframes yxSpinRing { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+.btn-spin { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: yxSpinBtn .7s linear infinite; }
+@keyframes yxSpinBtn { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 .svg-ring-txt { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.svg-ring-val { font-size: 16px; font-weight: 800; color: var(--strong); line-height: 1; }
-.svg-ring-sub { font-size: 10px; color: var(--muted); margin-top: 2px; }
+.svg-ring-val { font-size: 14px; font-weight: 800; color: var(--strong); line-height: 1; }
+.svg-ring-sub { font-size: 9px; color: var(--muted); margin-top: 2px; }
 
 .capsule-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
 .cap-item { display: flex; align-items: center; gap: 9px; background: var(--surf); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
@@ -242,14 +247,21 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
           <div class="sub" style="margin-top:3px">内存</div>
         </div>
         <div>
-          <div class="svg-ring">
+          <div class="svg-ring" id="pCpuRingWrap">
             <svg viewBox="0 0 72 72"><circle cx="36" cy="36" r="30" fill="none" stroke="var(--surf2)" stroke-width="6.5"></circle><circle id="pCpuRing" cx="36" cy="36" r="30" fill="none" stroke="var(--accent)" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="188.5" stroke-dashoffset="188.5"></circle></svg>
             <div class="svg-ring-txt"><div class="svg-ring-val" id="pCpuPct">--%</div><div class="svg-ring-sub" id="pCpuCore">--核</div></div>
           </div>
           <div class="sub" style="margin-top:3px">CPU</div>
         </div>
         <div>
-          <div class="svg-ring">
+          <div class="svg-ring" id="pGpuRingWrap">
+            <svg viewBox="0 0 72 72"><circle cx="36" cy="36" r="30" fill="none" stroke="var(--surf2)" stroke-width="6.5"></circle><circle id="pGpuRing" cx="36" cy="36" r="30" fill="none" stroke="var(--accent)" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="188.5" stroke-dashoffset="188.5"></circle></svg>
+            <div class="svg-ring-txt"><div class="svg-ring-val" id="pGpuPct">--%</div><div class="svg-ring-sub" id="pGpuTag">3D</div></div>
+          </div>
+          <div class="sub" style="margin-top:3px">GPU</div>
+        </div>
+        <div>
+          <div class="svg-ring" id="pDiskRingWrap">
             <svg viewBox="0 0 72 72"><circle cx="36" cy="36" r="30" fill="none" stroke="var(--surf2)" stroke-width="6.5"></circle><circle id="pDiskRing" cx="36" cy="36" r="30" fill="none" stroke="var(--accent)" stroke-width="6.5" stroke-linecap="round" stroke-dasharray="188.5" stroke-dashoffset="188.5"></circle></svg>
             <div class="svg-ring-txt"><div class="svg-ring-val" id="pDiskPct">--%</div><div class="svg-ring-sub" id="pDiskFree">--G</div></div>
           </div>
@@ -281,6 +293,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
         <select id="procSort" style="width:94px" onchange="renderProcs()">
           <option value="mem">按内存</option>
           <option value="cpu">按 CPU</option>
+          <option value="gpu">按 GPU</option>
         </select>
         <button class="btn sm" onclick="loadProcs()">刷新</button>
       </div>
@@ -372,6 +385,11 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
         <canvas class="spark" id="ramChart" width="220" height="40"></canvas>
       </div>
     </div>
+    <div class="stat-box" style="margin-bottom:11px">
+      <div class="stat-label" id="gpuLabel">GPU 曲线</div>
+      <div class="stat-val" id="gpuVal">--%</div>
+      <canvas class="spark" id="gpuChart" width="440" height="44"></canvas>
+    </div>
 
     <div class="card">
       <div class="card-title"><span>磁盘分区圆环</span><span class="sub" id="netTxt">↓0 ↑0</span></div>
@@ -408,6 +426,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
         <select id="dupMin"><option value="1" selected>≥ 1MB</option><option value="5">≥ 5MB</option><option value="20">≥ 20MB</option></select>
       </div>
       <button class="btn primary block" id="btnScanDup" onclick="scanDuplicates()">查找重复文件</button>
+      <button class="btn danger block" id="btnDelAllDup" style="display:none;margin-top:8px" onclick="askDeleteAllDupCopies()">一键删除全部副本</button>
       <div id="dupList" style="margin-top:10px"></div>
     </div>
   </section>
@@ -689,10 +708,14 @@ function updateTelemetry(d) {
   const ramPct = Math.round(d.RamPercent || 0);
   const cpuPct = Math.round(d.CpuPercent || 0);
   document.getElementById("pRamPct").textContent = ramPct + "%";
-  document.getElementById("pRamDet").textContent = (d.RamUsedBytes / 1073741824).toFixed(1) + "/" + Math.round(d.RamTotalBytes / 1073741824) + "G";
+  document.getElementById("pRamDet").textContent = (d.RamUsedBytes / 1073741824).toFixed(1) + "G";
   document.getElementById("pCpuPct").textContent = cpuPct + "%";
   document.getElementById("pCpuCore").textContent = (d.CpuCores || 0) + "核";
-  setRing("pRamRing", ramPct); setRing("pCpuRing", cpuPct);
+  const gpuOk = !!d.GpuAvailable;
+  const gpuPct = Math.round(d.GpuPercent || 0);
+  document.getElementById("pGpuPct").textContent = gpuOk ? (gpuPct + "%") : "--";
+  document.getElementById("pGpuTag").textContent = shortGpu(d.GpuName || "");
+  setRing("pRamRing", ramPct); setRing("pCpuRing", cpuPct); setRing("pGpuRing", gpuOk ? gpuPct : 0);
 
   document.getElementById("capRamVal").textContent = ramPct + "%";
   document.getElementById("capRamFill").style.height = Math.max(8, ramPct) + "%";
@@ -702,6 +725,8 @@ function updateTelemetry(d) {
 
   document.getElementById("cpuVal").textContent = cpuPct + "%";
   document.getElementById("ramVal").textContent = ramPct + "%";
+  document.getElementById("gpuVal").textContent = gpuOk ? (gpuPct + "%") : "--";
+  document.getElementById("gpuLabel").textContent = "GPU 曲线" + (d.GpuName ? (" · " + d.GpuName) : "");
   document.getElementById("uptimeTxt").textContent = "运行时间: " + fmtUp(d.UptimeSeconds || 0);
   document.getElementById("netTxt").textContent = "↓" + fmtBytes(d.NetDownBytesPerSec || 0) + "/s ↑" + fmtBytes(d.NetUpBytesPerSec || 0) + "/s";
   if (d.RunningAppCount) document.getElementById("cardAppCnt").textContent = d.RunningAppCount;
@@ -710,7 +735,7 @@ function updateTelemetry(d) {
   const pp = document.getElementById("protPopupStat");
   if (pp) pp.textContent = "已拦截弹窗 " + (d.PopupBlockedCount || 0);
 
-  drawSpark("cpuChart", d.CpuHistory); drawSpark("ramChart", d.RamHistory);
+  drawSpark("cpuChart", d.CpuHistory); drawSpark("ramChart", d.RamHistory); drawSpark("gpuChart", d.GpuHistory);
 
   latestDrives = d.Drives || [];
   const sysD = latestDrives.find((x) => /^C/i.test(x.Name)) || latestDrives[0];
@@ -744,9 +769,29 @@ async function runHealthScan() {
   document.getElementById("healthIssues").innerHTML = (r.Issues || []).map((it) => '<div class="sub" style="padding:3px 0">• <b style="color:var(--strong)">' + esc(it.Title) + '</b>：' + esc(it.Detail) + '</div>').join("");
   toast("体检完成：" + r.Score + " 分");
 }
+function shortGpu(name) {
+  const s = (name || "").toLowerCase();
+  if (s.includes("radeon")) return "AMD";
+  if (s.includes("nvidia") || s.includes("geforce") || s.includes("rtx") || s.includes("gtx")) return "NV";
+  if (s.includes("intel") || s.includes("iris") || s.includes("arc") || s.includes("uhd")) return "Intel";
+  return "3D";
+}
 async function runQuickOptimize() {
-  const j = await api("/api/health/optimize", { method: "POST" });
-  if (j.ok) toast("已释放内存 " + fmtBytes(j.freedRamBytes) + "，清理 " + fmtBytes(j.cleanedJunkBytes));
+  const btn = document.getElementById("btnBoostTop");
+  const wraps = ["pCpuRingWrap", "pGpuRingWrap", "pDiskRingWrap"];
+  const allWraps = Array.from(document.querySelectorAll("#tab-proc .svg-ring, #tab-home .svg-ring"));
+  allWraps.forEach((w) => w.classList.add("spinning"));
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="btn-spin"></span> 加速中…'; }
+  const t0 = Date.now();
+  try {
+    const j = await api("/api/health/optimize", { method: "POST" });
+    const wait = Math.max(0, 1100 - (Date.now() - t0));
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    if (j.ok) toast("已释放内存 " + fmtBytes(j.freedRamBytes) + "，清理 " + fmtBytes(j.cleanedJunkBytes));
+  } finally {
+    allWraps.forEach((w) => w.classList.remove("spinning"));
+    if (btn) { btn.disabled = false; btn.textContent = "立即加速"; }
+  }
 }
 
 async function loadProcs() {
@@ -757,15 +802,18 @@ function renderProcs() {
   const kw = (document.getElementById("procSearch").value || "").toLowerCase();
   const sort = document.getElementById("procSort").value;
   let arr = procCache.filter((p) => !kw || (p.Name + " " + p.Title).toLowerCase().includes(kw));
-  arr.sort((a, b) => sort === "cpu" ? b.CpuPercent - a.CpuPercent : b.MemMB - a.MemMB);
+  arr.sort((a, b) => sort === "gpu" ? ((b.GpuPercent || 0) - (a.GpuPercent || 0) || b.MemMB - a.MemMB) : (sort === "cpu" ? (b.CpuPercent - a.CpuPercent || b.MemMB - a.MemMB) : b.MemMB - a.MemMB));
   const maxM = Math.max(128, arr[0] ? arr[0].MemMB : 128);
+  const maxG = Math.max(10, arr.reduce((m, x) => Math.max(m, x.GpuPercent || 0), 0));
   let html = "";
   for (const p of arr.slice(0, 60)) {
     const icoUrl = "/api/icon.png?key=" + encodeURIComponent(p.IconKey || "default_sys") + "&token=" + encodeURIComponent(token);
-    const barW = Math.max(5, Math.min(100, (p.MemMB / maxM) * 100));
+    const gpuPct = +(p.GpuPercent || 0);
+    const barW = sort === "gpu" ? Math.max(5, Math.min(100, (gpuPct / maxG) * 100)) : (sort === "cpu" ? Math.max(5, Math.min(100, (p.CpuPercent / 50) * 100)) : Math.max(5, Math.min(100, (p.MemMB / maxM) * 100)));
+    const metric = sort === "gpu" ? ("GPU " + gpuPct.toFixed(1) + "%") : (sort === "cpu" ? ("CPU " + p.CpuPercent.toFixed(1) + "%") : (p.MemMB.toFixed(0) + " MB"));
     html += '<div class="list-row"><img class="app-ico" src="' + icoUrl + '" loading="lazy">' +
-      '<div class="row-main"><div class="row-title">' + esc(p.Title || p.Name) + '</div><div class="row-desc">' + esc(p.Name) + ' · PID ' + p.Pid + ' · CPU ' + p.CpuPercent.toFixed(1) + '%</div></div>' +
-      '<div style="text-align:right"><div style="font-size:12px;font-weight:700;color:var(--accent)">' + p.MemMB.toFixed(0) + ' MB</div><div class="mem-bar"><div class="mem-bar-fill" style="width:' + barW + '%"></div></div></div>' +
+      '<div class="row-main"><div class="row-title">' + esc(p.Title || p.Name) + '</div><div class="row-desc">' + esc(p.Name) + ' · ' + p.MemMB.toFixed(0) + 'M · CPU ' + p.CpuPercent.toFixed(1) + '% · GPU ' + gpuPct.toFixed(1) + '%</div></div>' +
+      '<div style="text-align:right"><div style="font-size:11px;font-weight:700;color:var(--accent);white-space:nowrap">' + metric + '</div><div class="mem-bar"><div class="mem-bar-fill" style="width:' + barW + '%"></div></div></div>' +
       (p.Protected ? '<span class="badge">保护</span>' : '<button class="btn sm danger" onclick="askKill(' + p.Pid + ',\'' + esc(p.Name).replace(/'/g, "") + '\')">结束</button>') + '</div>';
   }
   document.getElementById("procList").innerHTML = html || '<div class="sub">无匹配进程</div>';
@@ -816,18 +864,43 @@ function askUninstall(id, name) {
     toast(j.message || "已发送卸载请求");
   });
 }
+let dupGroupsCache = [];
 async function scanDuplicates() {
   const btn = document.getElementById("btnScanDup"); btn.disabled = true; btn.textContent = "扫描中…";
+  const delAllBtn = document.getElementById("btnDelAllDup");
+  delAllBtn.style.display = "none";
+  dupGroupsCache = [];
   try {
     const j = await api("/api/duplicates/scan", { json: { root: document.getElementById("dupDrive").value || "C:\\", minMB: +document.getElementById("dupMin").value || 1 } });
     if (j.ok && j.result) {
+      dupGroupsCache = j.result.Groups || [];
+      let copies = 0;
+      dupGroupsCache.forEach((g) => { if (g.Paths && g.Paths.length > 1) copies += (g.Paths.length - 1); });
       document.getElementById("dupStat").textContent = "可省 " + fmtBytes(j.result.TotalWastedBytes);
-      document.getElementById("dupList").innerHTML = (j.result.Groups || []).slice(0, 30).map((g) => {
+      if (copies > 0) {
+        delAllBtn.style.display = "flex";
+        delAllBtn.textContent = "一键删除全部副本 (" + copies + " 份 · 可省 " + fmtBytes(j.result.TotalWastedBytes) + ")";
+      }
+      document.getElementById("dupList").innerHTML = dupGroupsCache.slice(0, 30).map((g) => {
         const extra = g.Paths.slice(1).map((p) => '<div class="list-row"><div class="row-main"><div class="row-desc">' + esc(p) + '</div></div><button class="btn sm danger" onclick="trashLarge(\'' + encodeURIComponent(p) + '\')">删副本</button></div>').join("");
         return '<div style="padding:7px 0;border-bottom:1px solid var(--border)"><div style="font-size:12px;font-weight:700;color:var(--strong)">' + esc(g.Paths[0].split(/[\\/]/).pop()) + ' <span class="badge good">' + g.Paths.length + ' 份 · ' + fmtBytes(g.FileSizeBytes) + '</span></div><div class="sub">保留: ' + esc(g.Paths[0]) + '</div>' + extra + '</div>';
       }).join("") || '<div class="sub">未发现重复文件</div>';
     }
   } finally { btn.disabled = false; btn.textContent = "查找重复文件"; }
+}
+function askDeleteAllDupCopies() {
+  let copies = 0, wasted = 0;
+  dupGroupsCache.forEach((g) => { if (g.Paths && g.Paths.length > 1) { copies += g.Paths.length - 1; wasted += (g.FileSizeBytes || 0) * (g.Paths.length - 1); } });
+  if (!copies) return;
+  showConfirm("一键删除副本", "将保留每组 1 份原件，把其余 " + copies + " 份副本（预计释放 " + fmtBytes(wasted) + "）移入电脑回收站？", async () => {
+    const j = await api("/api/duplicates/delete-copies", { json: { groups: dupGroupsCache } });
+    if (j.ok && j.result) {
+      toast("已删除 " + j.result.DeletedCount + " 份副本，释放 " + fmtBytes(j.result.FreedBytes));
+      dupGroupsCache = [];
+      document.getElementById("btnDelAllDup").style.display = "none";
+      document.getElementById("dupList").innerHTML = '<div class="sub">已全部清理至回收站。</div>';
+    }
+  });
 }
 async function protAction(act) {
   const j = await api("/api/protection/action", { json: { action: act } });

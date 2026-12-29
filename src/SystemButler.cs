@@ -20,6 +20,7 @@ namespace YxPcButler
         public string Category { get; set; }
         public double MemMB { get; set; }
         public double CpuPercent { get; set; }
+        public double GpuPercent { get; set; }
         public bool Protected { get; set; }
         public string IconKey { get; set; }
 
@@ -240,6 +241,7 @@ namespace YxPcButler
                         Category = string.IsNullOrEmpty(title) ? "后台" : "应用",
                         MemMB = Math.Round(ws / (1024.0 * 1024.0), 1),
                         CpuPercent = cpuPct,
+                        GpuPercent = TelemetryEngine.GetPidGpuPercent(pid),
                         Protected = isProtected,
                         IconKey = IconCache.DefaultKey,
                     });
@@ -434,6 +436,9 @@ namespace YxPcButler
 
             list.Sort((a, b) =>
             {
+                // Enabled startup items first; disabled items automatically sorted to the bottom
+                int e = b.Enabled.CompareTo(a.Enabled);
+                if (e != 0) return e;
                 int c = a.ReadOnly.CompareTo(b.ReadOnly);
                 if (c != 0) return c;
                 return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
@@ -1348,5 +1353,52 @@ namespace YxPcButler
             }
             catch { return null; }
         }
+
+        public static DuplicateDeleteCopiesResultDto TrashDuplicateCopies(List<DuplicateGroupDto> groups)
+        {
+            DuplicateDeleteCopiesResultDto res = new DuplicateDeleteCopiesResultDto();
+            if (groups == null || groups.Count == 0) return res;
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < groups.Count; i++)
+            {
+                DuplicateGroupDto grp = groups[i];
+                if (grp == null || grp.Paths == null || grp.Paths.Count < 2) continue;
+
+                bool keptOne = false;
+                for (int j = 0; j < grp.Paths.Count; j++)
+                {
+                    string fp = grp.Paths[j];
+                    if (string.IsNullOrEmpty(fp)) continue;
+                    if (!File.Exists(fp)) continue;
+                    if (!keptOne)
+                    {
+                        keptOne = true;
+                        continue;
+                    }
+                    if (!seen.Add(fp)) continue;
+                    long sz = 0;
+                    try { sz = new FileInfo(fp).Length; } catch { sz = grp.FileSizeBytes; }
+                    string msg;
+                    if (TrashLargeFile(fp, out msg))
+                    {
+                        res.DeletedCount++;
+                        res.FreedBytes += sz;
+                    }
+                    else
+                    {
+                        res.FailedCount++;
+                    }
+                }
+            }
+            return res;
+        }
+    }
+
+    public class DuplicateDeleteCopiesResultDto
+    {
+        public int DeletedCount { get; set; }
+        public int FailedCount { get; set; }
+        public long FreedBytes { get; set; }
     }
 }

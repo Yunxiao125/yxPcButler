@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 
@@ -166,8 +167,11 @@ namespace YxPcButler
         private readonly double _size;
         private readonly double _stroke;
         private readonly System.Windows.Shapes.Path _arcPath = new System.Windows.Shapes.Path();
+        private readonly System.Windows.Shapes.Path _spinArc = new System.Windows.Shapes.Path();
+        private readonly RotateTransform _spinRotate = new RotateTransform();
         private readonly TextBlock _valText = new TextBlock();
         private readonly TextBlock _subText = new TextBlock();
+        private bool _isSpinning;
 
         public RingGaugeControl(double size, double stroke, double valFontSize)
         {
@@ -202,6 +206,32 @@ namespace YxPcButler
             _arcPath.SetResourceReference(Shape.StrokeProperty, "AccentBrush");
             Children.Add(_arcPath);
 
+            double r = (_size - _stroke) / 2.0;
+            double cx = _size / 2.0;
+            double cy = _size / 2.0;
+            double sweep = 115.0;
+            double radEnd = (sweep - 90.0) * Math.PI / 180.0;
+            PathFigure spf = new PathFigure { StartPoint = new Point(cx, cy - r) };
+            spf.Segments.Add(new ArcSegment
+            {
+                Point = new Point(cx + r * Math.Cos(radEnd), cy + r * Math.Sin(radEnd)),
+                Size = new Size(r, r),
+                IsLargeArc = false,
+                SweepDirection = SweepDirection.Clockwise,
+            });
+            PathGeometry spg = new PathGeometry();
+            spg.Figures.Add(spf);
+            _spinArc.Data = spg;
+            _spinArc.StrokeThickness = stroke + 0.6;
+            _spinArc.StrokeStartLineCap = PenLineCap.Round;
+            _spinArc.StrokeEndLineCap = PenLineCap.Round;
+            _spinArc.SetResourceReference(Shape.StrokeProperty, "PrimaryBgBrush");
+            _spinRotate.CenterX = cx;
+            _spinRotate.CenterY = cy;
+            _spinArc.RenderTransform = _spinRotate;
+            _spinArc.Visibility = Visibility.Collapsed;
+            Children.Add(_spinArc);
+
             StackPanel center = new StackPanel
             {
                 VerticalAlignment = VerticalAlignment.Center,
@@ -222,6 +252,29 @@ namespace YxPcButler
             center.Children.Add(_subText);
 
             Children.Add(center);
+        }
+
+        public void SetSpinning(bool spinning)
+        {
+            if (_isSpinning == spinning) return;
+            _isSpinning = spinning;
+            if (spinning)
+            {
+                _arcPath.Opacity = 0.25;
+                _spinArc.Visibility = Visibility.Visible;
+                DoubleAnimation anim = new DoubleAnimation(0, 360, new Duration(TimeSpan.FromMilliseconds(760)))
+                {
+                    RepeatBehavior = RepeatBehavior.Forever,
+                };
+                _spinRotate.BeginAnimation(RotateTransform.AngleProperty, anim);
+            }
+            else
+            {
+                _spinRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+                _spinRotate.Angle = 0;
+                _spinArc.Visibility = Visibility.Collapsed;
+                _arcPath.Opacity = 1.0;
+            }
         }
 
         public void SetValue(double percent, string displayText, string subText, bool highIsGood)
@@ -260,6 +313,68 @@ namespace YxPcButler
                 _arcPath.SetResourceReference(Shape.StrokeProperty, clamped >= 85 ? "GoodBrush" : (clamped >= 60 ? "WarnBrush" : "BadBrush"));
             else
                 _arcPath.SetResourceReference(Shape.StrokeProperty, clamped >= 90 ? "BadBrush" : (clamped >= 76 ? "WarnBrush" : "AccentBrush"));
+        }
+    }
+
+    /// <summary>
+    /// Compact rotating arc spinner for boost buttons.
+    /// </summary>
+    public class SpinIndicatorControl : Grid
+    {
+        private readonly RotateTransform _rot = new RotateTransform();
+
+        public SpinIndicatorControl(double size, double stroke, Brush brush)
+        {
+            Width = size;
+            Height = size;
+            VerticalAlignment = VerticalAlignment.Center;
+
+            Ellipse bg = new Ellipse
+            {
+                Width = size - stroke,
+                Height = size - stroke,
+                Stroke = brush,
+                StrokeThickness = stroke,
+                Opacity = 0.28,
+            };
+            Children.Add(bg);
+
+            double r = (size - stroke) / 2.0;
+            double cx = size / 2.0;
+            double cy = size / 2.0;
+            double rad = (105.0 - 90.0) * Math.PI / 180.0;
+            PathFigure pf = new PathFigure { StartPoint = new Point(cx, cy - r) };
+            pf.Segments.Add(new ArcSegment
+            {
+                Point = new Point(cx + r * Math.Cos(rad), cy + r * Math.Sin(rad)),
+                Size = new Size(r, r),
+                IsLargeArc = false,
+                SweepDirection = SweepDirection.Clockwise,
+            });
+            PathGeometry pg = new PathGeometry();
+            pg.Figures.Add(pf);
+            System.Windows.Shapes.Path arc = new System.Windows.Shapes.Path
+            {
+                Data = pg,
+                Stroke = brush,
+                StrokeThickness = stroke,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+            };
+            _rot.CenterX = cx;
+            _rot.CenterY = cy;
+            arc.RenderTransform = _rot;
+            Children.Add(arc);
+
+            Loaded += (s, e) =>
+            {
+                DoubleAnimation anim = new DoubleAnimation(0, 360, new Duration(TimeSpan.FromMilliseconds(720)))
+                {
+                    RepeatBehavior = RepeatBehavior.Forever,
+                };
+                _rot.BeginAnimation(RotateTransform.AngleProperty, anim);
+            };
+            Unloaded += (s, e) => _rot.BeginAnimation(RotateTransform.AngleProperty, null);
         }
     }
 

@@ -19,10 +19,11 @@ namespace YxPcButler
         public static void Main(string[] args)
         {
             string previewPath = GetArgValue(args, "--preview-ui");
+            string previewWidgetPath = GetArgValue(args, "--preview-widget");
             string previewPage = GetArgValue(args, "--page");
             string previewSub = GetArgValue(args, "--sub");
             string previewTheme = GetArgValue(args, "--theme");
-            bool isPreview = !string.IsNullOrEmpty(previewPath);
+            bool isPreview = !string.IsNullOrEmpty(previewPath) || !string.IsNullOrEmpty(previewWidgetPath);
 
             bool createdNew = true;
             using (Mutex mutex = isPreview ? null : new Mutex(true, MutexName, out createdNew))
@@ -72,6 +73,37 @@ namespace YxPcButler
 
                     if (isPreview)
                     {
+                        if (!string.IsNullOrEmpty(previewWidgetPath))
+                        {
+                            FloatingWidgetWindow pw = new FloatingWidgetWindow(mainWin);
+                            pw.ApplyTheme(cfg.Theme, cfg.FontKey, cfg.CustomTextColor);
+                            pw.Show();
+                            pw.UpdateMetrics(telemetry.Latest.RamPercent);
+                            DispatcherTimer wTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+                            wTimer.Tick += (s, e) =>
+                            {
+                                wTimer.Stop();
+                                try
+                                {
+                                    pw.UpdateLayout();
+                                    int ww = Math.Max(1, (int)Math.Ceiling(pw.ActualWidth));
+                                    int wh = Math.Max(1, (int)Math.Ceiling(pw.ActualHeight));
+                                    RenderTargetBitmap wrtb = new RenderTargetBitmap(ww, wh, 96, 96, PixelFormats.Pbgra32);
+                                    wrtb.Render(pw);
+                                    PngBitmapEncoder wenc = new PngBitmapEncoder();
+                                    wenc.Frames.Add(BitmapFrame.Create(wrtb));
+                                    string wdir = Path.GetDirectoryName(previewWidgetPath);
+                                    if (!string.IsNullOrEmpty(wdir)) Directory.CreateDirectory(wdir);
+                                    using (FileStream fs = File.Create(previewWidgetPath)) wenc.Save(fs);
+                                }
+                                catch (Exception ex) { ConfigStore.LogError("PreviewWidget", ex); }
+                                try { pw.Close(); protection.Dispose(); telemetry.Dispose(); } catch { }
+                                app.Shutdown();
+                            };
+                            wTimer.Start();
+                            app.Run();
+                            return;
+                        }
                         if (!string.IsNullOrEmpty(previewPage)) mainWin.SwitchToPageExternal(previewPage, previewSub);
                         mainWin.Show();
                         DispatcherTimer shotTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(3600) };

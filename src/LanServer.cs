@@ -373,6 +373,27 @@ namespace YxPcButler
                 string clStr;
                 if (headers.TryGetValue("Content-Length", out clStr)) long.TryParse(clStr, out contentLen);
 
+                // Eagerly drain small non-upload request bodies so endpoints that ignore the body
+                // never trigger Windows TCP RST (WinError 10054) on socket close.
+                if (contentLen > 0 && contentLen <= 65536 && bodyPrefix.Length < contentLen && path != "/api/transfer/upload")
+                {
+                    byte[] fullBuf = new byte[contentLen];
+                    int filled = 0;
+                    if (bodyPrefix.Length > 0)
+                    {
+                        Array.Copy(bodyPrefix, 0, fullBuf, 0, bodyPrefix.Length);
+                        filled = bodyPrefix.Length;
+                    }
+                    while (filled < contentLen)
+                    {
+                        int n = stream.Read(fullBuf, filled, (int)contentLen - filled);
+                        if (n <= 0) break;
+                        filled += n;
+                    }
+                    if (filled < fullBuf.Length) Array.Resize(ref fullBuf, filled);
+                    bodyPrefix = fullBuf;
+                }
+
                 // WebSocket Upgrade
                 string upgradeVal;
                 if (path == "/ws" && headers.TryGetValue("Upgrade", out upgradeVal) &&
@@ -446,7 +467,7 @@ namespace YxPcButler
                         {
                             { "ok", true },
                             { "app", "yxPcButler" },
-                            { "version", "1.2.0" },
+                            { "version", "1.2.1" },
                             { "hostname", Environment.MachineName },
                             { "port", Port },
                         });
@@ -496,7 +517,7 @@ namespace YxPcButler
                         { "ok", true },
                         { "token", tok },
                         { "hostname", Environment.MachineName },
-                        { "version", "1.2.0" },
+                        { "version", "1.2.1" },
                     });
                     return;
                 }
@@ -568,6 +589,7 @@ namespace YxPcButler
             catch { }
             finally
             {
+                try { client.Client.Shutdown(SocketShutdown.Send); } catch { }
                 try { client.Close(); } catch { }
             }
         }
@@ -666,6 +688,28 @@ namespace YxPcButler
                 _dupScanCts = cts;
                 DuplicateScanResultDto res = _butler.ScanDuplicateFilesAsync(root, (long)minMB * 1024L * 1024L, cts.Token, null).Result;
                 SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", true }, { "result", res } });
+                return;
+            }
+            if (method == "POST" && path == "/api/duplicates/delete-copies")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                List<DuplicateGroupDto> groups = new List<DuplicateGroupDto>();
+                if (body != null && body.ContainsKey("groups") && body["groups"] is object[])
+                {
+                    object[] arr = (object[])body["groups"];
+                    for (int i = 0; i < arr.Length; i++)
+                    {
+                        Dictionary<string, object> gd = arr[i] as Dictionary<string, object>;
+                        if (gd == null || !gd.ContainsKey("Paths")) continue;
+                        object[] pa = gd["Paths"] as object[];
+                        if (pa == null || pa.Length < 2) continue;
+                        DuplicateGroupDto g = new DuplicateGroupDto();
+                        for (int j = 0; j < pa.Length; j++) g.Paths.Add(Convert.ToString(pa[j]));
+                        groups.Add(g);
+                    }
+                }
+                DuplicateDeleteCopiesResultDto dr = SystemButler.TrashDuplicateCopies(groups);
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", true }, { "result", dr } });
                 return;
             }
             if (method == "GET" && path == "/api/protection/status")
