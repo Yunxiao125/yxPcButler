@@ -386,14 +386,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
       </div>
     </div>
     <div class="stat-box" style="margin-bottom:11px">
-      <div class="stat-label" id="gpuLabel">GPU 曲线</div>
+      <div class="stat-label"><span id="gpuLabel">GPU 曲线</span><span class="sub" id="netTxt" style="float:right">↓0 ↑0</span></div>
       <div class="stat-val" id="gpuVal">--%</div>
       <canvas class="spark" id="gpuChart" width="440" height="44"></canvas>
-    </div>
-
-    <div class="card">
-      <div class="card-title"><span>磁盘分区圆环</span><span class="sub" id="netTxt">↓0 ↑0</span></div>
-      <div class="drive-rings" id="drivesList"></div>
     </div>
     <div class="yx-foot">YX · MICROSOFT TEAL · PURE WHITE</div>
   </section>
@@ -428,6 +423,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
       <button class="btn primary block" id="btnScanDup" onclick="scanDuplicates()">查找重复文件</button>
       <button class="btn danger block" id="btnDelAllDup" style="display:none;margin-top:8px" onclick="askDeleteAllDupCopies()">一键删除全部副本</button>
       <div id="dupList" style="margin-top:10px"></div>
+    </div>
+    <div class="card">
+      <div class="card-title"><span>磁盘分区占用与剩余</span></div>
+      <div class="drive-rings" id="drivesList"></div>
     </div>
   </section>
 
@@ -747,9 +746,11 @@ function updateTelemetry(d) {
   }
   let dh = "";
   for (const drv of latestDrives) {
-    const off = (125.6 * (1 - Math.min(100, drv.UsedPercent) / 100)).toFixed(1);
+    const usedP = Math.round(drv.UsedPercent || 0);
+    const freeP = Math.max(0, 100 - usedP);
+    const off = (125.6 * (1 - Math.min(100, usedP) / 100)).toFixed(1);
     dh += '<div class="drive-chip"><svg width="46" height="46" viewBox="0 0 46 46" style="transform:rotate(-90deg);flex:0 0 46px"><circle cx="23" cy="23" r="20" fill="none" stroke="var(--surf)" stroke-width="5"/><circle cx="23" cy="23" r="20" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" stroke-dasharray="125.6" stroke-dashoffset="' + off + '"/></svg>' +
-      '<div><div style="font-size:13px;font-weight:800;color:var(--strong)">' + esc(drv.Name) + ' ' + Math.round(drv.UsedPercent) + '%</div><div class="sub">剩余 ' + fmtBytes(drv.FreeBytes) + '</div></div></div>';
+      '<div><div style="font-size:12.5px;font-weight:800;color:var(--strong)">' + esc(drv.Name) + ' · 余 ' + fmtBytes(drv.FreeBytes) + '</div><div class="sub">占 ' + usedP + '% · 剩 ' + freeP + '%</div></div></div>';
   }
   document.getElementById("drivesList").innerHTML = dh;
 

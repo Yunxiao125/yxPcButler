@@ -12,6 +12,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -21,7 +22,7 @@ namespace YxPcButler
 {
     public class MainWindow : Window
     {
-        public const string AppVersion = "1.2.1";
+        public const string AppVersion = "1.2.2";
         private const double NormalWidth = 439.0;
         private const double NormalHeight = 604.0;
 
@@ -178,6 +179,14 @@ namespace YxPcButler
         private readonly CheckBox _widgetToggleCheck = new CheckBox();
         private TextBlock _recTileLabel;
         private Border _recTileBorder;
+        private ComboBox _recFpsBox;
+        private ComboBox _recQualityBox;
+        private ComboBox _recScaleBox;
+        private TextBlock _recStatusText;
+        private Button _btnRecFull;
+        private Button _btnRecRegion;
+        private Button _btnRecStop;
+        private System.Drawing.Rectangle _lastRecRegion = System.Drawing.Rectangle.Empty;
         private readonly DispatcherTimer _recUiTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.0) };
         private readonly TextBox _scNameBox = new TextBox();
         private readonly TextBox _scTargetBox = new TextBox();
@@ -744,6 +753,7 @@ namespace YxPcButler
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             Border hero = MakeCard();
             hero.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
@@ -824,6 +834,34 @@ namespace YxPcButler
             return sp;
         }
 
+        private Button MakeRefreshButton(Action onRefresh)
+        {
+            RotateTransform rot = new RotateTransform();
+            TextBlock glyph = new TextBlock
+            {
+                Text = "↻",
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = rot,
+            };
+            Button btn = MakeButton("", false, (s, e) =>
+            {
+                DoubleAnimation anim = new DoubleAnimation(0, 360, new Duration(TimeSpan.FromMilliseconds(560)))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut },
+                };
+                rot.BeginAnimation(RotateTransform.AngleProperty, anim);
+                if (onRefresh != null) onRefresh();
+            });
+            btn.Content = glyph;
+            btn.Padding = new Thickness(7, 3, 7, 3);
+            btn.ToolTip = "刷新列表";
+            return btn;
+        }
+
         private Grid BuildProcSubPanel()
         {
             Border card = MakeCard(); card.Margin = new Thickness(0); card.Padding = new Thickness(9, 7, 9, 7);
@@ -832,8 +870,8 @@ namespace YxPcButler
             pg.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             DockPanel top = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
-            Button rf = MakeButton("↻", false, (s, e) => RefreshProcesses());
-            rf.Padding = new Thickness(7, 3, 7, 3); rf.FontSize = 11.5; DockPanel.SetDock(rf, Dock.Right); top.Children.Add(rf);
+            Button rf = MakeRefreshButton(() => RefreshProcesses());
+            DockPanel.SetDock(rf, Dock.Right); top.Children.Add(rf);
             _procSortBox.Template = _darkComboTpl; _procSortBox.Width = 74; _procSortBox.FontSize = 11; _procSortBox.Margin = new Thickness(0, 0, 4, 0);
             _procSortBox.Items.Add("按内存"); _procSortBox.Items.Add("按CPU"); _procSortBox.Items.Add("按GPU"); _procSortBox.SelectedIndex = 0;
             _procSortBox.SelectionChanged += (s, e) => RenderProcesses();
@@ -866,8 +904,8 @@ namespace YxPcButler
             sg.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             DockPanel top = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
-            Button rf = MakeButton("↻", false, (s, e) => RefreshStartupItems());
-            rf.Padding = new Thickness(7, 3, 7, 3); rf.FontSize = 11.5; DockPanel.SetDock(rf, Dock.Right); top.Children.Add(rf);
+            Button rf = MakeRefreshButton(() => RefreshStartupItems());
+            DockPanel.SetDock(rf, Dock.Right); top.Children.Add(rf);
             _procCountHint.Text = "用户级自启支持无损一键启停"; _procCountHint.FontSize = 11.2; _procCountHint.VerticalAlignment = VerticalAlignment.Center;
             _procCountHint.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); top.Children.Add(_procCountHint);
             Grid.SetRow(top, 0); sg.Children.Add(top);
@@ -902,8 +940,8 @@ namespace YxPcButler
             ag.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             DockPanel top = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-            Button rf = MakeButton("↻", false, (s, e) => RefreshInstalledApps());
-            rf.Padding = new Thickness(7, 3, 7, 3); rf.FontSize = 11.5; DockPanel.SetDock(rf, Dock.Right); top.Children.Add(rf);
+            Button rf = MakeRefreshButton(() => RefreshInstalledApps());
+            DockPanel.SetDock(rf, Dock.Right); top.Children.Add(rf);
             _appSortBox.Template = _darkComboTpl; _appSortBox.Width = 78; _appSortBox.FontSize = 11; _appSortBox.Margin = new Thickness(0, 0, 4, 0);
             _appSortBox.Items.Add("按大小"); _appSortBox.Items.Add("按名称"); _appSortBox.Items.Add("按日期"); _appSortBox.SelectedIndex = 0;
             _appSortBox.SelectionChanged += (s, e) => RenderInstalledApps();
@@ -1253,12 +1291,6 @@ namespace YxPcButler
             ug.Children.Add(MakeMiniStat("网络 ↓", _netDownText)); ug.Children.Add(MakeMiniStat("网络 ↑", _netUpText)); ug.Children.Add(MakeMiniStat("磁盘 R/W", _diskIoText));
             ioCard.Child = ug; sp.Children.Add(ioCard);
 
-            Border drvCard = MakeCard();
-            StackPanel ds = new StackPanel();
-            TextBlock dt = new TextBlock { Text = "磁盘分区圆环", FontSize = 13, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) };
-            dt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
-            ds.Children.Add(dt); ds.Children.Add(_drivesRingPanel); drvCard.Child = ds; sp.Children.Add(drvCard);
-
             sv.Content = sp; _pages["home"] = sv;
         }
 
@@ -1415,6 +1447,7 @@ namespace YxPcButler
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             DockPanel hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             Button senseBtn = MakeButton("存储感知", false, (s, e) => { string m; ToolboxManager.RunBuiltinTool("storage_sense", out m); ShowToast(m); });
@@ -1496,6 +1529,19 @@ namespace YxPcButler
 
             host.Children.Add(_junkSubPanel); host.Children.Add(_largeSubPanel); host.Children.Add(_dupSubPanel);
             Grid.SetRow(host, 2); g.Children.Add(host);
+
+            Border drvCard = MakeCard();
+            drvCard.Margin = new Thickness(0, 7, 0, 0);
+            drvCard.Padding = new Thickness(10, 7, 10, 5);
+            StackPanel drvStack = new StackPanel();
+            TextBlock drvTitle = new TextBlock { Text = "磁盘分区占用与剩余", FontSize = 12.5, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 5) };
+            drvTitle.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
+            drvStack.Children.Add(drvTitle);
+            drvStack.Children.Add(_drivesRingPanel);
+            drvCard.Child = drvStack;
+            Grid.SetRow(drvCard, 3);
+            g.Children.Add(drvCard);
+
             SwitchCleanSub("junk");
             _pages["clean"] = g;
         }
@@ -1710,7 +1756,29 @@ namespace YxPcButler
                 cell.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
                 cell.MouseEnter += (s, e) => cell.SetResourceReference(Border.BorderBrushProperty, "BorderStrongBrush");
                 cell.MouseLeave += (s, e) => cell.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-                cell.MouseLeftButtonUp += (s, e) => { string m; ToolboxManager.RunBuiltinTool(tid, out m); ShowToast(m); };
+                cell.MouseLeftButtonUp += (s, e) =>
+                {
+                    if (tid == "screenshot")
+                    {
+                        bool wasVis = IsVisible;
+                        if (wasVis) Opacity = 0.0;
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            string spath, msg;
+                            ToolboxManager.CaptureRegionScreenshot(this, out spath, out msg);
+                            if (wasVis) Opacity = 1.0;
+                            ShowToast(msg);
+                        }), DispatcherPriority.Background);
+                        return;
+                    }
+                    if (tid == "record")
+                    {
+                        if (ScreenRecorder.IsRecording) StopRecorderFromUi();
+                        else StartFullRecordFromUi();
+                        return;
+                    }
+                    string m; ToolboxManager.RunBuiltinTool(tid, out m); ShowToast(m);
+                };
                 StackPanel cs = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
                 TextBlock gi = new TextBlock { Text = glyph, FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center };
                 gi.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
@@ -1721,10 +1789,12 @@ namespace YxPcButler
             }
             _recUiTimer.Tick += (s, e) =>
             {
-                if (ScreenRecorder.IsRecording && _recTileLabel != null)
+                if (ScreenRecorder.IsRecording)
                 {
                     int sec = ScreenRecorder.ElapsedSeconds;
-                    _recTileLabel.Text = string.Format("停止 {0:D2}:{1:D2}", sec / 60, sec % 60);
+                    string txt = string.Format("停止 {0:D2}:{1:D2}", sec / 60, sec % 60);
+                    if (_recTileLabel != null) _recTileLabel.Text = txt;
+                    if (_recStatusText != null) _recStatusText.Text = "● 正在录制 · " + txt + "（视频\\yxPcButler）";
                 }
                 else
                 {
@@ -1739,6 +1809,10 @@ namespace YxPcButler
                     {
                         if (_recTileLabel != null) { _recTileLabel.Text = "停止 00:00"; _recTileLabel.SetResourceReference(TextBlock.ForegroundProperty, "BadBrush"); }
                         if (_recTileBorder != null) _recTileBorder.SetResourceReference(Border.BorderBrushProperty, "BadBrush");
+                        if (_btnRecFull != null) _btnRecFull.IsEnabled = false;
+                        if (_btnRecRegion != null) _btnRecRegion.IsEnabled = false;
+                        if (_btnRecStop != null) _btnRecStop.IsEnabled = true;
+                        if (_recStatusText != null) { _recStatusText.Text = "● 正在录制 · 00:00"; _recStatusText.SetResourceReference(TextBlock.ForegroundProperty, "BadBrush"); }
                         _recUiTimer.Start();
                     }
                     else
@@ -1746,15 +1820,52 @@ namespace YxPcButler
                         _recUiTimer.Stop();
                         if (_recTileLabel != null) { _recTileLabel.Text = "屏幕录屏"; _recTileLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush"); }
                         if (_recTileBorder != null) _recTileBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                        if (_btnRecFull != null) _btnRecFull.IsEnabled = true;
+                        if (_btnRecRegion != null) _btnRecRegion.IsEnabled = true;
+                        if (_btnRecStop != null) _btnRecStop.IsEnabled = false;
+                        if (_recStatusText != null) { _recStatusText.Text = "保存目录：视频\\yxPcButler\\（AVI/MJPG）"; _recStatusText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); }
                         if (!string.IsNullOrEmpty(info) && File.Exists(info))
                         {
-                            ShowToast("全屏录屏已保存：" + System.IO.Path.GetFileName(info));
+                            ShowToast("录屏已保存：" + System.IO.Path.GetFileName(info));
                             if (IsVisible) SystemButler.RevealInExplorer(info);
                         }
                     }
                 }));
             };
             gridCard.Child = tg; sp.Children.Add(gridCard);
+
+            // Screen Recorder Control & Parameters Card
+            Border recCard = MakeCard();
+            StackPanel rcs = new StackPanel();
+            DockPanel recHead = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            Button fixSnipBtn = MakeButton("修复 Win+Shift+S", false, (s, e) => { string m; ToolboxManager.RunBuiltinTool("fix_snip", out m); ShowToast(m); });
+            fixSnipBtn.Padding = new Thickness(8, 2, 8, 2); fixSnipBtn.FontSize = 10.5;
+            DockPanel.SetDock(fixSnipBtn, Dock.Right); recHead.Children.Add(fixSnipBtn);
+            TextBlock rct = new TextBlock { Text = "录屏区域与参数", FontSize = 13, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+            rct.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); recHead.Children.Add(rct);
+            rcs.Children.Add(recHead);
+
+            UniformGrid recBtns = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 6) };
+            _btnRecFull = MakePrimaryButton("全屏录制", (s, e) => StartFullRecordFromUi()); _btnRecFull.Margin = new Thickness(0, 0, 3, 0); _btnRecFull.Padding = new Thickness(6, 5, 6, 5); _btnRecFull.FontSize = 11.5;
+            _btnRecRegion = MakeButton("划定区域", false, (s, e) => StartRegionRecordFromWidget()); _btnRecRegion.Margin = new Thickness(2, 0, 2, 0); _btnRecRegion.Padding = new Thickness(6, 5, 6, 5); _btnRecRegion.FontSize = 11.5;
+            _btnRecStop = MakeButton("停止保存", false, (s, e) => StopRecorderFromUi()); _btnRecStop.Margin = new Thickness(3, 0, 0, 0); _btnRecStop.Padding = new Thickness(6, 5, 6, 5); _btnRecStop.FontSize = 11.5; _btnRecStop.IsEnabled = false;
+            recBtns.Children.Add(_btnRecFull); recBtns.Children.Add(_btnRecRegion); recBtns.Children.Add(_btnRecStop);
+            rcs.Children.Add(recBtns);
+
+            UniformGrid recParams = new UniformGrid { Columns = 3 };
+            _recFpsBox = new ComboBox { Template = _darkComboTpl, FontSize = 10.8, Margin = new Thickness(0, 0, 3, 0) };
+            _recFpsBox.Items.Add("5 fps"); _recFpsBox.Items.Add("10 fps"); _recFpsBox.Items.Add("15 fps"); _recFpsBox.Items.Add("24 fps"); _recFpsBox.SelectedIndex = 1;
+            _recQualityBox = new ComboBox { Template = _darkComboTpl, FontSize = 10.8, Margin = new Thickness(2, 0, 2, 0) };
+            _recQualityBox.Items.Add("省流 60"); _recQualityBox.Items.Add("标准 76"); _recQualityBox.Items.Add("高清 90"); _recQualityBox.SelectedIndex = 1;
+            _recScaleBox = new ComboBox { Template = _darkComboTpl, FontSize = 10.8, Margin = new Thickness(3, 0, 0, 0) };
+            _recScaleBox.Items.Add("1280p"); _recScaleBox.Items.Add("1600p"); _recScaleBox.Items.Add("原始画幅"); _recScaleBox.SelectedIndex = 0;
+            recParams.Children.Add(_recFpsBox); recParams.Children.Add(_recQualityBox); recParams.Children.Add(_recScaleBox);
+            rcs.Children.Add(recParams);
+
+            _recStatusText = new TextBlock { Text = "保存目录：视频\\yxPcButler\\（AVI/MJPG）", FontSize = 10.5, Margin = new Thickness(0, 5, 0, 0) };
+            _recStatusText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            rcs.Children.Add(_recStatusText);
+            recCard.Child = rcs; sp.Children.Add(recCard);
 
             Border wCard = MakeCard();
             wCard.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
@@ -1793,6 +1904,58 @@ namespace YxPcButler
             ss.Children.Add(addG); ss.Children.Add(_customShortcutsPanel); scCard.Child = ss; sp.Children.Add(scCard);
 
             sv.Content = sp; _pages["tools"] = sv;
+        }
+
+        private ScreenRecordOptions ReadRecorderOptions(System.Drawing.Rectangle region)
+        {
+            int[] fpsMap = new int[] { 5, 10, 15, 24 };
+            long[] qMap = new long[] { 60L, 76L, 90L };
+            int[] wMap = new int[] { 1280, 1600, 0 };
+            return new ScreenRecordOptions
+            {
+                Region = region,
+                Fps = fpsMap[_recFpsBox != null ? Math.Max(0, Math.Min(fpsMap.Length - 1, _recFpsBox.SelectedIndex)) : 1],
+                Quality = qMap[_recQualityBox != null ? Math.Max(0, Math.Min(qMap.Length - 1, _recQualityBox.SelectedIndex)) : 1],
+                MaxWidth = wMap[_recScaleBox != null ? Math.Max(0, Math.Min(wMap.Length - 1, _recScaleBox.SelectedIndex)) : 0],
+            };
+        }
+
+        private void StartFullRecordFromUi()
+        {
+            string msg;
+            ScreenRecorder.StartRecording(ReadRecorderOptions(System.Drawing.Rectangle.Empty), out msg);
+            ShowToast(msg);
+        }
+
+        public void StartRegionRecordFromWidget()
+        {
+            if (ScreenRecorder.IsRecording) { StopRecorderFromUi(); return; }
+            bool wasVis = IsVisible;
+            if (wasVis) Opacity = 0.0;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                RegionSelectOverlayWindow overlay = new RegionSelectOverlayWindow("拖动框选录制区域 · 松开立即开始录屏 · Esc/右键取消");
+                bool? ok = overlay.ShowDialog();
+                if (wasVis) Opacity = 1.0;
+                if (ok == true)
+                {
+                    _lastRecRegion = overlay.SelectedPixelRect;
+                    string msg;
+                    ScreenRecorder.StartRecording(ReadRecorderOptions(_lastRecRegion), out msg);
+                    ShowToast(msg);
+                }
+                else
+                {
+                    ShowToast("已取消区域录屏。");
+                }
+            }), DispatcherPriority.Background);
+        }
+
+        private void StopRecorderFromUi()
+        {
+            string msg, saved;
+            ScreenRecorder.StopRecording(out msg, out saved);
+            ShowToast(msg);
         }
 
         private void RefreshCustomShortcuts()
@@ -2057,13 +2220,19 @@ namespace YxPcButler
             for (int i = 0; i < d.Drives.Count; i++)
             {
                 DriveInfoDto drv = d.Drives[i];
-                Border dc = new Border { CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1), Padding = new Thickness(7, 6, 7, 6), Margin = new Thickness(0, 0, 6, 6) };
+                double usedPct = Math.Max(0, Math.Min(100, drv.UsedPercent));
+                double freePct = Math.Max(0, 100.0 - usedPct);
+                Border dc = new Border { CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1), Padding = new Thickness(7, 5, 7, 5), Margin = new Thickness(0, 0, 6, 4) };
                 dc.SetResourceReference(Border.BackgroundProperty, "Surface2Brush"); dc.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
                 StackPanel ds = new StackPanel { Orientation = Orientation.Horizontal };
-                RingGaugeControl dr = new RingGaugeControl(44, 5, 10.5); dr.SetValue(drv.UsedPercent, string.Format("{0:F0}%", drv.UsedPercent), "", false); ds.Children.Add(dr);
+                RingGaugeControl dr = new RingGaugeControl(44, 5, 10.5);
+                dr.SetValue(usedPct, string.Format("{0:F0}%", usedPct), "", false);
+                ds.Children.Add(dr);
                 StackPanel di = new StackPanel { Margin = new Thickness(7, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-                TextBlock dn = new TextBlock { Text = drv.Name.TrimEnd('\\'), FontSize = 12.5, FontWeight = FontWeights.Bold }; dn.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
-                TextBlock df = new TextBlock { Text = "余 " + FormatUtil.Bytes(drv.FreeBytes), FontSize = 10 }; df.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                TextBlock dn = new TextBlock { Text = string.Format("{0}  余 {1}", drv.Name.TrimEnd('\\'), FormatUtil.Bytes(drv.FreeBytes)), FontSize = 11.5, FontWeight = FontWeights.Bold };
+                dn.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+                TextBlock df = new TextBlock { Text = string.Format("占 {0:F0}% · 剩 {1:F0}%", usedPct, freePct), FontSize = 10 };
+                df.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
                 di.Children.Add(dn); di.Children.Add(df); ds.Children.Add(di); dc.Child = ds; _drivesRingPanel.Children.Add(dc);
             }
         }

@@ -206,26 +206,43 @@ namespace YxPcButler
             _arcPath.SetResourceReference(Shape.StrokeProperty, "AccentBrush");
             Children.Add(_arcPath);
 
+            // Dual opposing comet sweep arcs sized to exact full canvas so RotateTransform spins dead-center
             double r = (_size - _stroke) / 2.0;
             double cx = _size / 2.0;
             double cy = _size / 2.0;
-            double sweep = 115.0;
-            double radEnd = (sweep - 90.0) * Math.PI / 180.0;
-            PathFigure spf = new PathFigure { StartPoint = new Point(cx, cy - r) };
-            spf.Segments.Add(new ArcSegment
+            PathGeometry spg = new PathGeometry();
+
+            double a1End = (130.0 - 90.0) * Math.PI / 180.0;
+            PathFigure pf1 = new PathFigure { StartPoint = new Point(cx, cy - r) };
+            pf1.Segments.Add(new ArcSegment
             {
-                Point = new Point(cx + r * Math.Cos(radEnd), cy + r * Math.Sin(radEnd)),
+                Point = new Point(cx + r * Math.Cos(a1End), cy + r * Math.Sin(a1End)),
                 Size = new Size(r, r),
                 IsLargeArc = false,
                 SweepDirection = SweepDirection.Clockwise,
             });
-            PathGeometry spg = new PathGeometry();
-            spg.Figures.Add(spf);
+            spg.Figures.Add(pf1);
+
+            double a2Start = (180.0 - 90.0) * Math.PI / 180.0;
+            double a2End = (265.0 - 90.0) * Math.PI / 180.0;
+            PathFigure pf2 = new PathFigure { StartPoint = new Point(cx + r * Math.Cos(a2Start), cy + r * Math.Sin(a2Start)) };
+            pf2.Segments.Add(new ArcSegment
+            {
+                Point = new Point(cx + r * Math.Cos(a2End), cy + r * Math.Sin(a2End)),
+                Size = new Size(r, r),
+                IsLargeArc = false,
+                SweepDirection = SweepDirection.Clockwise,
+            });
+            spg.Figures.Add(pf2);
+
+            _spinArc.Width = _size;
+            _spinArc.Height = _size;
+            _spinArc.Stretch = Stretch.None;
             _spinArc.Data = spg;
-            _spinArc.StrokeThickness = stroke + 0.6;
+            _spinArc.StrokeThickness = stroke + 0.8;
             _spinArc.StrokeStartLineCap = PenLineCap.Round;
             _spinArc.StrokeEndLineCap = PenLineCap.Round;
-            _spinArc.SetResourceReference(Shape.StrokeProperty, "PrimaryBgBrush");
+            _spinArc.SetResourceReference(Shape.StrokeProperty, "AccentBrush");
             _spinRotate.CenterX = cx;
             _spinRotate.CenterY = cy;
             _spinArc.RenderTransform = _spinRotate;
@@ -260,9 +277,9 @@ namespace YxPcButler
             _isSpinning = spinning;
             if (spinning)
             {
-                _arcPath.Opacity = 0.25;
+                _arcPath.Opacity = 0.16;
                 _spinArc.Visibility = Visibility.Visible;
-                DoubleAnimation anim = new DoubleAnimation(0, 360, new Duration(TimeSpan.FromMilliseconds(760)))
+                DoubleAnimation anim = new DoubleAnimation(0, 360, new Duration(TimeSpan.FromMilliseconds(680)))
                 {
                     RepeatBehavior = RepeatBehavior.Forever,
                 };

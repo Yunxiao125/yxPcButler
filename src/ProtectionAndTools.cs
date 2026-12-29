@@ -71,7 +71,8 @@ namespace YxPcButler
         {
             "System", "Idle", "explorer", "dwm", "csrss", "wininit", "winlogon",
             "services", "lsass", "svchost", "taskmgr", "yxPcButler", "SearchHost",
-            "StartMenuExperienceHost", "ShellExperienceHost", "TextInputHost", "ApplicationFrameHost"
+            "StartMenuExperienceHost", "ShellExperienceHost", "TextInputHost", "ApplicationFrameHost",
+            "SnippingTool", "ScreenClippingHost"
         };
 
         public int BlockedCount { get { return _blockedCount; } }
@@ -335,6 +336,43 @@ namespace YxPcButler
 
     public static class ToolboxManager
     {
+        private static bool TryLaunch(string fileName, string args)
+        {
+            try
+            {
+                ProcessStartInfo psi = string.IsNullOrEmpty(args)
+                    ? new ProcessStartInfo(fileName) { UseShellExecute = true }
+                    : new ProcessStartInfo(fileName, args) { UseShellExecute = true };
+                Process.Start(psi);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static int CleanupHungSnippingTools()
+        {
+            int killed = 0;
+            try
+            {
+                Process[] procs = Process.GetProcessesByName("SnippingTool");
+                for (int i = 0; i < procs.Length; i++)
+                {
+                    try
+                    {
+                        if (string.IsNullOrEmpty(procs[i].MainWindowTitle))
+                        {
+                            procs[i].Kill();
+                            killed++;
+                        }
+                    }
+                    catch { }
+                    finally { try { procs[i].Dispose(); } catch { } }
+                }
+            }
+            catch { }
+            return killed;
+        }
+
         public static bool RunBuiltinTool(string toolId, out string message)
         {
             string id = (toolId ?? "").Trim().ToLowerInvariant();
@@ -344,37 +382,87 @@ namespace YxPcButler
                 switch (id)
                 {
                     case "screenshot":
-                        Process.Start(new ProcessStartInfo("ms-screenclip:") { UseShellExecute = true });
-                        message = "已呼出系统截图工具。";
+                        CleanupHungSnippingTools();
+                        if (TryLaunch("ms-screenclip:", ""))
+                        {
+                            message = "已呼出系统截图工具（如 Win+Shift+S 异常可点「修复截图」）。";
+                            return true;
+                        }
+                        message = "系统截图协议未响应，请使用内置区域截图。";
+                        return false;
+                    case "fix_snip":
+                        int n = CleanupHungSnippingTools();
+                        TryLaunch("explorer.exe", @"shell:AppsFolder\Microsoft.ScreenSketch_8wekyb3d8bbwe!App");
+                        message = n > 0
+                            ? string.Format("已清理 {0} 个卡死的截图进程，Win+Shift+S 已恢复！", n)
+                            : "已重新唤醒截图组件（未发现卡死进程）。";
                         return true;
                     case "calc":
-                        Process.Start(new ProcessStartInfo("calc.exe") { UseShellExecute = true });
-                        message = "已打开计算器。";
-                        return true;
+                        if (TryLaunch(System.IO.Path.Combine(Environment.SystemDirectory, "calc.exe"), "") || TryLaunch("calc.exe", ""))
+                        {
+                            message = "已打开计算器。";
+                            return true;
+                        }
+                        message = "打开计算器失败。";
+                        return false;
                     case "notepad":
-                        Process.Start(new ProcessStartInfo("notepad.exe") { UseShellExecute = true });
-                        message = "已打开记事本。";
-                        return true;
+                        {
+                            string sysNp = System.IO.Path.Combine(Environment.SystemDirectory, "notepad.exe");
+                            string aliasNp = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\notepad.exe");
+                            if ((File.Exists(sysNp) && TryLaunch(sysNp, "")) ||
+                                TryLaunch("explorer.exe", @"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App") ||
+                                (File.Exists(aliasNp) && TryLaunch(aliasNp, "")) ||
+                                TryLaunch("notepad.exe", ""))
+                            {
+                                message = "已打开记事本。";
+                                return true;
+                            }
+                            message = "打开记事本失败：系统未找到可用入口。";
+                            return false;
+                        }
                     case "paint":
-                        Process.Start(new ProcessStartInfo("mspaint.exe") { UseShellExecute = true });
-                        message = "已打开画图工具。";
-                        return true;
+                        {
+                            string aliasPaint = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\mspaint.exe");
+                            string sysPaint = System.IO.Path.Combine(Environment.SystemDirectory, "mspaint.exe");
+                            if (TryLaunch("explorer.exe", @"shell:AppsFolder\Microsoft.Paint_8wekyb3d8bbwe!App") ||
+                                (File.Exists(aliasPaint) && TryLaunch(aliasPaint, "")) ||
+                                (File.Exists(sysPaint) && TryLaunch(sysPaint, "")) ||
+                                TryLaunch("mspaint.exe", ""))
+                            {
+                                message = "已打开画图工具。";
+                                return true;
+                            }
+                            message = "打开画图失败：未检测到 Windows 画图应用。";
+                            return false;
+                        }
                     case "record":
                         return ScreenRecorder.ToggleRecording(out message);
                     case "magnifier":
-                        Process.Start(new ProcessStartInfo("magnify.exe") { UseShellExecute = true });
-                        message = "已打开放大镜。";
-                        return true;
+                        if (TryLaunch(System.IO.Path.Combine(Environment.SystemDirectory, "Magnify.exe"), "") || TryLaunch("magnify.exe", ""))
+                        {
+                            message = "已打开放大镜。";
+                            return true;
+                        }
+                        message = "打开放大镜失败。";
+                        return false;
                     case "resmon":
-                        Process.Start(new ProcessStartInfo("resmon.exe") { UseShellExecute = true });
-                        message = "已打开资源监视器。";
-                        return true;
+                        if (TryLaunch(System.IO.Path.Combine(Environment.SystemDirectory, "resmon.exe"), "") || TryLaunch("resmon.exe", ""))
+                        {
+                            message = "已打开资源监视器。";
+                            return true;
+                        }
+                        message = "打开资源监视器失败。";
+                        return false;
                     case "devmgmt":
-                        Process.Start(new ProcessStartInfo("devmgmt.msc") { UseShellExecute = true });
-                        message = "已打开设备管理器。";
-                        return true;
+                        if (TryLaunch("mmc.exe", System.IO.Path.Combine(Environment.SystemDirectory, "devmgmt.msc")) || TryLaunch("devmgmt.msc", ""))
+                        {
+                            message = "已打开设备管理器。";
+                            return true;
+                        }
+                        message = "打开设备管理器失败。";
+                        return false;
                     case "storage_sense":
-                        Process.Start(new ProcessStartInfo("ms-settings:storagesense") { UseShellExecute = true });
+                        TryLaunch("ms-settings:storagesense", "");
                         message = "已打开 Windows 存储感知设置。";
                         return true;
                     case "dns_flush":
@@ -403,6 +491,50 @@ namespace YxPcButler
             }
         }
 
+        public static bool CaptureRegionScreenshot(Window owner, out string savedPath, out string message)
+        {
+            savedPath = "";
+            message = "";
+            try
+            {
+                RegionSelectOverlayWindow overlay = new RegionSelectOverlayWindow("拖动框选截图区域 · 松开复制到剪贴板并保存 · Esc/右键取消");
+                bool? ok = overlay.ShowDialog();
+                if (ok != true) { message = "已取消截图。"; return false; }
+                System.Drawing.Rectangle rect = overlay.SelectedPixelRect;
+                if (rect.Width < 4 || rect.Height < 4) { message = "选区过小，已取消。"; return false; }
+
+                using (Bitmap bmp = new Bitmap(rect.Width, rect.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(bmp))
+                    {
+                        g.CopyFromScreen(rect.Left, rect.Top, 0, 0, rect.Size, CopyPixelOperation.SourceCopy);
+                    }
+                    // Copy to clipboard via WPF BitmapSource
+                    IntPtr hBmp = bmp.GetHbitmap();
+                    try
+                    {
+                        System.Windows.Media.Imaging.BitmapSource bs = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(
+                            hBmp, IntPtr.Zero, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
+                        bs.Freeze();
+                        Clipboard.SetImage(bs);
+                    }
+                    finally { Win32.DeleteObject(hBmp); }
+
+                    string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "yxPcButler");
+                    Directory.CreateDirectory(dir);
+                    savedPath = System.IO.Path.Combine(dir, "截图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png");
+                    bmp.Save(savedPath, ImageFormat.Png);
+                }
+                message = string.Format("已截图 ({0}×{1})，已复制剪贴板并保存至图片目录！", rect.Width, rect.Height);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                message = "截图失败: " + ex.Message;
+                return false;
+            }
+        }
+
         public static bool OpenCustomShortcut(string target, out string message)
         {
             string t = (target ?? "").Trim();
@@ -426,8 +558,185 @@ namespace YxPcButler
     }
 
     /// <summary>
-    /// Built-in zero-dependency FULL-SCREEN desktop recorder (RIFF/AVI Motion-JPEG).
-    /// Records the entire primary screen across all apps/windows, not restricted to yxPcButler.
+    /// Full-screen translucent drag-to-select overlay reused by Region Screenshot & Region Screen Recorder.
+    /// Returns physical-pixel bounds DPI-aware.
+    /// </summary>
+    public class RegionSelectOverlayWindow : Window
+    {
+        private readonly System.Windows.Shapes.Path _maskPath = new System.Windows.Shapes.Path();
+        private readonly Border _selBorder = new Border();
+        private readonly Border _sizeBadge = new Border();
+        private readonly TextBlock _sizeText = new TextBlock();
+        private readonly Canvas _canvas = new Canvas();
+        private bool _dragging;
+        private System.Windows.Point _startPt;
+        private Rect _curRect;
+
+        public System.Drawing.Rectangle SelectedPixelRect { get; private set; }
+
+        public RegionSelectOverlayWindow(string hintText)
+        {
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = System.Windows.Media.Brushes.Transparent;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ResizeMode = ResizeMode.NoResize;
+            Cursor = Cursors.Cross;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = 0;
+            Top = 0;
+            Width = SystemParameters.PrimaryScreenWidth;
+            Height = SystemParameters.PrimaryScreenHeight;
+
+            _maskPath.Fill = new SolidColorBrush(System.Windows.Media.Color.FromArgb(108, 0, 12, 18));
+            UpdateMask(Rect.Empty);
+            _canvas.Children.Add(_maskPath);
+
+            _selBorder.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 180, 166));
+            _selBorder.BorderThickness = new Thickness(2);
+            _selBorder.Visibility = Visibility.Collapsed;
+            _canvas.Children.Add(_selBorder);
+
+            _sizeBadge.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(230, 8, 27, 34));
+            _sizeBadge.CornerRadius = new CornerRadius(5);
+            _sizeBadge.Padding = new Thickness(6, 2, 6, 2);
+            _sizeBadge.Visibility = Visibility.Collapsed;
+            _sizeText.Foreground = System.Windows.Media.Brushes.White;
+            _sizeText.FontSize = 11.5;
+            _sizeText.FontWeight = FontWeights.Bold;
+            _sizeBadge.Child = _sizeText;
+            _canvas.Children.Add(_sizeBadge);
+
+            Border hint = new Border
+            {
+                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(228, 8, 27, 34)),
+                BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 180, 166)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(14, 6, 14, 6),
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            TextBlock ht = new TextBlock
+            {
+                Text = hintText ?? "拖动框选区域 · Esc/右键取消",
+                Foreground = System.Windows.Media.Brushes.White,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+            };
+            hint.Child = ht;
+            Canvas.SetTop(hint, 22);
+            Loaded += (s, e) =>
+            {
+                hint.UpdateLayout();
+                Canvas.SetLeft(hint, Math.Max(12, (Width - hint.ActualWidth) / 2.0));
+                Activate();
+                Focus();
+            };
+            _canvas.Children.Add(hint);
+
+            Content = _canvas;
+
+            KeyDown += (s, e) => { if (e.Key == Key.Escape) { DialogResult = false; Close(); } };
+            MouseRightButtonUp += (s, e) => { DialogResult = false; Close(); };
+            MouseLeftButtonDown += (s, e) =>
+            {
+                _dragging = true;
+                _startPt = e.GetPosition(_canvas);
+                _curRect = new Rect(_startPt, _startPt);
+                CaptureMouse();
+            };
+            MouseMove += (s, e) =>
+            {
+                if (!_dragging) return;
+                System.Windows.Point pt = e.GetPosition(_canvas);
+                double x = Math.Min(_startPt.X, pt.X);
+                double y = Math.Min(_startPt.Y, pt.Y);
+                double w = Math.Abs(pt.X - _startPt.X);
+                double h = Math.Abs(pt.Y - _startPt.Y);
+                _curRect = new Rect(x, y, w, h);
+                UpdateMask(_curRect);
+                Canvas.SetLeft(_selBorder, x);
+                Canvas.SetTop(_selBorder, y);
+                _selBorder.Width = w;
+                _selBorder.Height = h;
+                _selBorder.Visibility = Visibility.Visible;
+
+                System.Drawing.Rectangle px = ToPixelRect(_curRect);
+                _sizeText.Text = string.Format("{0} × {1}", px.Width, px.Height);
+                _sizeBadge.Visibility = Visibility.Visible;
+                Canvas.SetLeft(_sizeBadge, x);
+                Canvas.SetTop(_sizeBadge, y > 28 ? y - 24 : y + h + 4);
+            };
+            MouseLeftButtonUp += (s, e) =>
+            {
+                if (!_dragging) return;
+                _dragging = false;
+                ReleaseMouseCapture();
+                SelectedPixelRect = ToPixelRect(_curRect);
+                DialogResult = (SelectedPixelRect.Width >= 8 && SelectedPixelRect.Height >= 8);
+                Close();
+            };
+        }
+
+        private void UpdateMask(Rect hole)
+        {
+            RectangleGeometry full = new RectangleGeometry(new Rect(0, 0, Width, Height));
+            if (hole.IsEmpty || hole.Width < 1 || hole.Height < 1)
+            {
+                _maskPath.Data = full;
+            }
+            else
+            {
+                _maskPath.Data = new CombinedGeometry(GeometryCombineMode.Exclude, full, new RectangleGeometry(hole));
+            }
+        }
+
+        private System.Drawing.Rectangle ToPixelRect(Rect dipRect)
+        {
+            double sx = 1.0, sy = 1.0;
+            try
+            {
+                PresentationSource src = PresentationSource.FromVisual(this);
+                if (src != null && src.CompositionTarget != null)
+                {
+                    sx = src.CompositionTarget.TransformToDevice.M11;
+                    sy = src.CompositionTarget.TransformToDevice.M22;
+                }
+            }
+            catch { }
+            int x = Math.Max(0, (int)Math.Round(dipRect.X * sx));
+            int y = Math.Max(0, (int)Math.Round(dipRect.Y * sy));
+            int w = Math.Max(0, (int)Math.Round(dipRect.Width * sx));
+            int h = Math.Max(0, (int)Math.Round(dipRect.Height * sy));
+            System.Drawing.Rectangle scr = Forms.Screen.PrimaryScreen.Bounds;
+            int rx = scr.Left + x;
+            int ry = scr.Top + y;
+            if (rx + w > scr.Right) w = scr.Right - rx;
+            if (ry + h > scr.Bottom) h = scr.Bottom - ry;
+            return new System.Drawing.Rectangle(rx, ry, Math.Max(0, w), Math.Max(0, h));
+        }
+    }
+
+    public class ScreenRecordOptions
+    {
+        public System.Drawing.Rectangle Region { get; set; }
+        public int Fps { get; set; }
+        public long Quality { get; set; }
+        public int MaxWidth { get; set; } // 0 = original
+
+        public ScreenRecordOptions()
+        {
+            Region = System.Drawing.Rectangle.Empty;
+            Fps = 10;
+            Quality = 76L;
+            MaxWidth = 1280;
+        }
+    }
+
+    /// <summary>
+    /// Built-in zero-dependency FULL-SCREEN / REGION desktop recorder (RIFF/AVI Motion-JPEG).
+    /// Supports configurable FPS, JPEG quality, resolution scaling, and custom region bounds.
     /// </summary>
     public static class ScreenRecorder
     {
@@ -438,9 +747,11 @@ namespace YxPcButler
         private static DateTime _startedAt;
         private static string _currentPath = "";
         private static long _frameCount;
+        private static ScreenRecordOptions _lastOptions = new ScreenRecordOptions();
 
         public static bool IsRecording { get { return _recording; } }
         public static string CurrentPath { get { return _currentPath; } }
+        public static ScreenRecordOptions Options { get { return _lastOptions; } set { if (value != null) _lastOptions = value; } }
         public static int ElapsedSeconds { get { return _recording ? Math.Max(0, (int)(DateTime.UtcNow - _startedAt).TotalSeconds) : 0; } }
 
         public static event Action<bool, string> StateChanged;
@@ -452,36 +763,54 @@ namespace YxPcButler
                 string saved;
                 return StopRecording(out message, out saved);
             }
-            return StartRecording(out message);
+            return StartRecording(_lastOptions, out message);
         }
 
         public static bool StartRecording(out string message)
         {
+            return StartRecording(_lastOptions, out message);
+        }
+
+        public static bool StartRecording(ScreenRecordOptions opt, out string message)
+        {
+            if (opt == null) opt = new ScreenRecordOptions();
+            _lastOptions = opt;
             lock (Sync)
             {
                 if (_recording)
                 {
-                    message = "正在全屏录制中…";
+                    message = "正在录制中…";
                     return true;
                 }
                 try
                 {
                     string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "yxPcButler");
                     Directory.CreateDirectory(dir);
-                    string file = System.IO.Path.Combine(dir, "录屏_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".avi");
+                    bool isRegion = (opt.Region.Width >= 16 && opt.Region.Height >= 16);
+                    string prefix = isRegion ? "区域录屏_" : "录屏_";
+                    string file = System.IO.Path.Combine(dir, prefix + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".avi");
                     _currentPath = file;
                     _stopRequested = false;
                     _recording = true;
                     _frameCount = 0;
                     _startedAt = DateTime.UtcNow;
 
-                    _worker = new Thread(() => RecordLoop(file))
+                    ScreenRecordOptions copy = new ScreenRecordOptions
+                    {
+                        Region = opt.Region,
+                        Fps = Math.Max(2, Math.Min(30, opt.Fps > 0 ? opt.Fps : 10)),
+                        Quality = Math.Max(40L, Math.Min(95L, opt.Quality > 0 ? opt.Quality : 76L)),
+                        MaxWidth = opt.MaxWidth,
+                    };
+                    _worker = new Thread(() => RecordLoop(file, copy))
                     {
                         IsBackground = true,
                         Name = "yxScreenRecorder",
                     };
                     _worker.Start();
-                    message = "已开始全屏录制（所有窗口与桌面都会录下），再次点击「录屏」停止并保存。";
+                    message = isRegion
+                        ? string.Format("已开始区域录制 ({0}×{1}, {2}fps, 画质{3})，点击「停止」保存。", opt.Region.Width, opt.Region.Height, copy.Fps, copy.Quality)
+                        : string.Format("已开始全屏录制 ({0}fps, 画质{1})，再次点击「停止」保存。", copy.Fps, copy.Quality);
                 }
                 catch (Exception ex)
                 {
@@ -516,7 +845,7 @@ namespace YxPcButler
                 _recording = false;
                 _worker = null;
             }
-            message = string.Format("全屏录屏已保存（{0} 帧）：{1}", _frameCount, System.IO.Path.GetFileName(savedPath));
+            message = string.Format("录屏已保存（{0} 帧）：{1}", _frameCount, System.IO.Path.GetFileName(savedPath));
             Action<bool, string> h = StateChanged;
             if (h != null) h(false, savedPath);
             return true;
@@ -530,25 +859,27 @@ namespace YxPcButler
             return null;
         }
 
-        private static void RecordLoop(string outputPath)
+        private static void RecordLoop(string outputPath, ScreenRecordOptions opt)
         {
-            const int fps = 10;
+            int fps = opt.Fps;
             int frameMs = 1000 / fps;
-            System.Drawing.Rectangle bounds = Forms.Screen.PrimaryScreen.Bounds;
+            System.Drawing.Rectangle bounds = (opt.Region.Width >= 16 && opt.Region.Height >= 16)
+                ? opt.Region
+                : Forms.Screen.PrimaryScreen.Bounds;
             int dstW = bounds.Width;
             int dstH = bounds.Height;
-            if (dstW > 1280)
+            if (opt.MaxWidth > 0 && dstW > opt.MaxWidth)
             {
-                double s = 1280.0 / dstW;
-                dstW = 1280;
+                double s = (double)opt.MaxWidth / dstW;
+                dstW = opt.MaxWidth;
                 dstH = (int)Math.Round(bounds.Height * s);
             }
-            dstW = (dstW / 2) * 2;
-            dstH = (dstH / 2) * 2;
+            dstW = Math.Max(2, (dstW / 2) * 2);
+            dstH = Math.Max(2, (dstH / 2) * 2);
 
             ImageCodecInfo jpegCodec = GetJpegEncoder();
             EncoderParameters ep = new EncoderParameters(1);
-            ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 76L);
+            ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, opt.Quality);
 
             List<uint> idxOffsets = new List<uint>(1024);
             List<uint> idxSizes = new List<uint>(1024);
@@ -725,6 +1056,7 @@ namespace YxPcButler
         private readonly DispatcherTimer _recTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.0) };
         private ThemeManager.Palette _pal;
         private System.Windows.Point _dragStart;
+        private bool _mouseDown;
         private bool _wasDragged;
 
         public event Action HideRequested;
@@ -808,16 +1140,22 @@ namespace YxPcButler
             mOpen.Click += (s, e) => _mainWin.ShowPanel();
             MenuItem mBoost = new MenuItem { Header = "一键加速内存" };
             mBoost.Click += (s, e) => TriggerBoost();
-            MenuItem mShot = new MenuItem { Header = "系统截图" };
+            MenuItem mShot = new MenuItem { Header = "内置区域截图" };
             mShot.Click += (s, e) => TriggerScreenshotWithFx();
-            MenuItem mRec = new MenuItem { Header = "开始/停止全屏录屏" };
+            MenuItem mFixSnip = new MenuItem { Header = "修复 Win+Shift+S" };
+            mFixSnip.Click += (s, e) => { string d; ToolboxManager.RunBuiltinTool("fix_snip", out d); };
+            MenuItem mRec = new MenuItem { Header = "全屏录屏 / 停止" };
             mRec.Click += (s, e) => { string d; ScreenRecorder.ToggleRecording(out d); };
+            MenuItem mRecRegion = new MenuItem { Header = "划定区域录屏" };
+            mRecRegion.Click += (s, e) => _mainWin.StartRegionRecordFromWidget();
             MenuItem mHide = new MenuItem { Header = "隐藏悬浮球" };
             mHide.Click += (s, e) => { Action h = HideRequested; if (h != null) h(); };
             cm.Items.Add(mOpen);
             cm.Items.Add(mBoost);
             cm.Items.Add(mShot);
+            cm.Items.Add(mFixSnip);
             cm.Items.Add(mRec);
+            cm.Items.Add(mRecRegion);
             cm.Items.Add(new Separator());
             cm.Items.Add(mHide);
             _pill.ContextMenu = cm;
@@ -829,19 +1167,32 @@ namespace YxPcButler
             {
                 if (e.ClickCount == 2)
                 {
+                    _mouseDown = false;
                     _mainWin.ShowPanel();
                     return;
                 }
-                _dragStart = e.GetPosition(this);
+                _dragStart = PointToScreen(e.GetPosition(this));
+                _mouseDown = true;
                 _wasDragged = false;
-                try { DragMove(); } catch { }
-                System.Windows.Point endPt = Mouse.GetPosition(this);
-                if (Math.Abs(endPt.X - _dragStart.X) > 3 || Math.Abs(endPt.Y - _dragStart.Y) > 3)
+                _pill.CaptureMouse();
+            };
+            _pill.MouseMove += (s, e) =>
+            {
+                if (!_mouseDown || e.LeftButton != MouseButtonState.Pressed) return;
+                System.Windows.Point cur = PointToScreen(e.GetPosition(this));
+                if (Math.Abs(cur.X - _dragStart.X) > 4 || Math.Abs(cur.Y - _dragStart.Y) > 4)
+                {
                     _wasDragged = true;
+                    _mouseDown = false;
+                    if (_pill.IsMouseCaptured) _pill.ReleaseMouseCapture();
+                    try { DragMove(); } catch { }
+                }
             };
             _pill.MouseLeftButtonUp += (s, e) =>
             {
-                if (_wasDragged) return;
+                _mouseDown = false;
+                if (_pill.IsMouseCaptured) _pill.ReleaseMouseCapture();
+                if (_wasDragged) { _wasDragged = false; return; }
                 if (ScreenRecorder.IsRecording)
                 {
                     string d;
@@ -988,29 +1339,23 @@ namespace YxPcButler
             AnimateGlow(20, 0.88, 150);
             if (!ScreenRecorder.IsRecording) _labelText.Text = "截图中";
 
-            DispatcherTimer launch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+            DispatcherTimer launch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
             launch.Tick += (s, e) =>
             {
                 launch.Stop();
                 Opacity = 0.0;
-                string dummy;
-                ToolboxManager.RunBuiltinTool("screenshot", out dummy);
-                DispatcherTimer restore = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
-                restore.Tick += (s2, e2) =>
+                string savedPath, msg;
+                bool ok = ToolboxManager.CaptureRegionScreenshot(this, out savedPath, out msg);
+                Opacity = 1.0;
+                AnimateScale(_shotScale, 1.0, 180);
+                BouncePill();
+                if (!ScreenRecorder.IsRecording)
                 {
-                    restore.Stop();
-                    Opacity = 1.0;
-                    AnimateScale(_shotScale, 1.0, 180);
-                    BouncePill();
-                    if (!ScreenRecorder.IsRecording)
-                    {
-                        _labelText.Text = "已截图";
-                        if (_pal != null) _labelText.Foreground = new SolidColorBrush(_pal.Accent);
-                        _resetLabelTimer.Stop();
-                        _resetLabelTimer.Start();
-                    }
-                };
-                restore.Start();
+                    _labelText.Text = ok ? "已截图" : "已取消";
+                    if (_pal != null) _labelText.Foreground = new SolidColorBrush(ok ? _pal.Good : _pal.Muted);
+                    _resetLabelTimer.Stop();
+                    _resetLabelTimer.Start();
+                }
             };
             launch.Start();
         }
