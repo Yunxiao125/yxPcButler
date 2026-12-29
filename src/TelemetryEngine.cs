@@ -1,0 +1,651 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net.NetworkInformation;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace YxPcButler
+{
+    public class DriveInfoDto
+    {
+        public string Name { get; set; }
+        public string Label { get; set; }
+        public long TotalBytes { get; set; }
+        public long FreeBytes { get; set; }
+        public long UsedBytes { get; set; }
+        public double UsedPercent { get; set; }
+
+        public DriveInfoDto()
+        {
+            Name = "";
+            Label = "";
+        }
+    }
+
+    public class TelemetrySnapshot
+    {
+        public long Timestamp { get; set; }
+        public string HostName { get; set; }
+        public string CpuName { get; set; }
+        public int CpuCores { get; set; }
+        public double CpuPercent { get; set; }
+        public ulong RamTotalBytes { get; set; }
+        public ulong RamUsedBytes { get; set; }
+        public double RamPercent { get; set; }
+        public double NetDownBytesPerSec { get; set; }
+        public double NetUpBytesPerSec { get; set; }
+        public double DiskReadBytesPerSec { get; set; }
+        public double DiskWriteBytesPerSec { get; set; }
+        public ulong UptimeSeconds { get; set; }
+        public int BatteryPercent { get; set; }
+        public bool HasBattery { get; set; }
+        public bool IsCharging { get; set; }
+        public int MasterVolume { get; set; }
+        public bool IsMuted { get; set; }
+        public long SelfMemBytes { get; set; }
+        public List<DriveInfoDto> Drives { get; set; }
+        public double[] CpuHistory { get; set; }
+        public double[] RamHistory { get; set; }
+        public double[] NetDownHistoryKB { get; set; }
+        public double[] NetUpHistoryKB { get; set; }
+
+        public TelemetrySnapshot()
+        {
+            HostName = Environment.MachineName;
+            CpuName = "";
+            Drives = new List<DriveInfoDto>();
+            CpuHistory = new double[0];
+            RamHistory = new double[0];
+            NetDownHistoryKB = new double[0];
+            NetUpHistoryKB = new double[0];
+        }
+    }
+
+    public class HealthIssueDto
+    {
+        public string Category { get; set; }
+        public string Severity { get; set; } // good | warn | bad
+        public string Title { get; set; }
+        public string Detail { get; set; }
+
+        public HealthIssueDto()
+        {
+            Category = "";
+            Severity = "good";
+            Title = "";
+            Detail = "";
+        }
+    }
+
+    public class HealthReportDto
+    {
+        public int Score { get; set; }
+        public string Grade { get; set; }
+        public long CheckedAt { get; set; }
+        public double RamPercent { get; set; }
+        public long ReclaimableJunkBytes { get; set; }
+        public int StartupCount { get; set; }
+        public int ProcessCount { get; set; }
+        public List<HealthIssueDto> Issues { get; set; }
+        public List<string> HighMemProcesses { get; set; }
+
+        public HealthReportDto()
+        {
+            Grade = "优秀";
+            Issues = new List<HealthIssueDto>();
+            HighMemProcesses = new List<string>();
+        }
+    }
+
+    public class TelemetryEngine : IDisposable
+    {
+        private const int HistoryLen = 60;
+        private readonly object _lock = new object();
+        private readonly double[] _cpuHist = new double[HistoryLen];
+        private readonly double[] _ramHist = new double[HistoryLen];
+        private readonly double[] _netDownHist = new double[HistoryLen];
+        private readonly double[] _netUpHist = new double[HistoryLen];
+        private int _histCount = 0;
+
+        private readonly string _cpuName;
+        private readonly int _cpuCores;
+        private System.Threading.Timer _timer;
+        private bool _hasPrevCpu;
+        private ulong _prevIdle, _prevKernel, _prevUser;
+        private bool _hasPrevNet;
+        private long _prevRx, _prevTx;
+        private long _prevNetTick;
+        private PerformanceCounter _diskReadCounter;
+        private PerformanceCounter _diskWriteCounter;
+        private bool _diskCounterAttempted;
+        private int _driveRefreshTick;
+        private List<DriveInfoDto> _cachedDrives = new List<DriveInfoDto>();
+        private TelemetrySnapshot _latest;
+
+        public event Action<TelemetrySnapshot> Updated;
+
+        public TelemetryEngine()
+        {
+            _cpuCores = Environment.ProcessorCount;
+            _cpuName = ReadCpuName();
+            _cachedDrives = ReadDrives();
+            _latest = new TelemetrySnapshot
+            {
+                CpuName = _cpuName,
+                CpuCores = _cpuCores,
+                Drives = _cachedDrives,
+            };
+            SampleCpu();
+            SampleNet();
+            _latest = CollectSnapshot();
+        }
+
+        public void Start()
+        {
+            if (_timer != null) return;
+            _timer = new System.Threading.Timer(OnTick, null, 1000, 1000);
+            Task.Factory.StartNew(InitDiskCountersSafe);
+        }
+
+        public TelemetrySnapshot Latest
+        {
+            get
+            {
+                lock (_lock) { return _latest; }
+            }
+        }
+
+        private void InitDiskCountersSafe()
+        {
+            if (_diskCounterAttempted) return;
+            _diskCounterAttempted = true;
+            try
+            {
+                PerformanceCounter r = new PerformanceCounter("PhysicalDisk", "Disk Read Bytes/sec", "_Total", true);
+                PerformanceCounter w = new PerformanceCounter("PhysicalDisk", "Disk Write Bytes/sec", "_Total", true);
+                r.NextValue();
+                w.NextValue();
+                lock (_lock)
+                {
+                    _diskReadCounter = r;
+                    _diskWriteCounter = w;
+                }
+            }
+            catch { }
+        }
+
+        private static string ReadCpuName()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(@"HARDWARE\Description\System\CentralProcessor\0"))
+                {
+                    if (key != null)
+                    {
+                        object val = key.GetValue("ProcessorNameString");
+                        if (val != null) return val.ToString().Trim();
+                    }
+                }
+            }
+            catch { }
+            return "Windows x64 CPU";
+        }
+
+        private void OnTick(object state)
+        {
+            try
+            {
+                TelemetrySnapshot snap = CollectSnapshot();
+                lock (_lock) { _latest = snap; }
+                Action<TelemetrySnapshot> handler = Updated;
+                if (handler != null) handler(snap);
+            }
+            catch { }
+        }
+
+        private double SampleCpu()
+        {
+            Win32.FILETIME idleFt, kernelFt, userFt;
+            if (!Win32.GetSystemTimes(out idleFt, out kernelFt, out userFt)) return 0;
+            ulong idle = idleFt.ToUInt64();
+            ulong kernel = kernelFt.ToUInt64();
+            ulong user = userFt.ToUInt64();
+
+            if (!_hasPrevCpu)
+            {
+                _prevIdle = idle;
+                _prevKernel = kernel;
+                _prevUser = user;
+                _hasPrevCpu = true;
+                return 0;
+            }
+
+            ulong dIdle = idle - _prevIdle;
+            ulong dKernel = kernel - _prevKernel;
+            ulong dUser = user - _prevUser;
+            _prevIdle = idle;
+            _prevKernel = kernel;
+            _prevUser = user;
+
+            ulong total = dKernel + dUser;
+            if (total == 0) return 0;
+            double busy = total > dIdle ? (double)(total - dIdle) : 0;
+            double pct = (busy * 100.0) / total;
+            return Math.Max(0, Math.Min(100, Math.Round(pct, 1)));
+        }
+
+        private void SampleNet(out double downBps, out double upBps)
+        {
+            downBps = 0;
+            upBps = 0;
+            long rx = 0;
+            long tx = 0;
+            try
+            {
+                NetworkInterface[] nics = NetworkInterface.GetAllNetworkInterfaces();
+                for (int i = 0; i < nics.Length; i++)
+                {
+                    NetworkInterface nic = nics[i];
+                    if (nic.OperationalStatus != OperationalStatus.Up) continue;
+                    if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                        nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                    try
+                    {
+                        IPv4InterfaceStatistics st = nic.GetIPv4Statistics();
+                        rx += st.BytesReceived;
+                        tx += st.BytesSent;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+
+            long nowTick = Environment.TickCount;
+            if (!_hasPrevNet)
+            {
+                _prevRx = rx;
+                _prevTx = tx;
+                _prevNetTick = nowTick;
+                _hasPrevNet = true;
+                return;
+            }
+
+            int elapsedMs = unchecked((int)(nowTick - _prevNetTick));
+            double sec = elapsedMs / 1000.0;
+            if (sec > 0.2)
+            {
+                long drx = rx - _prevRx;
+                long dtx = tx - _prevTx;
+                if (drx >= 0) downBps = drx / sec;
+                if (dtx >= 0) upBps = dtx / sec;
+            }
+            _prevRx = rx;
+            _prevTx = tx;
+            _prevNetTick = nowTick;
+        }
+
+        private void SampleNet()
+        {
+            double d, u;
+            SampleNet(out d, out u);
+        }
+
+        private List<DriveInfoDto> ReadDrives()
+        {
+            List<DriveInfoDto> list = new List<DriveInfoDto>();
+            try
+            {
+                DriveInfo[] drives = DriveInfo.GetDrives();
+                for (int i = 0; i < drives.Length; i++)
+                {
+                    DriveInfo d = drives[i];
+                    try
+                    {
+                        if (!d.IsReady) continue;
+                        if (d.DriveType != DriveType.Fixed && d.DriveType != DriveType.Removable) continue;
+                        long total = d.TotalSize;
+                        long free = d.AvailableFreeSpace;
+                        long used = total - free;
+                        double pct = total > 0 ? Math.Round((used * 100.0) / total, 1) : 0;
+                        string lbl = "";
+                        try { lbl = d.VolumeLabel ?? ""; } catch { }
+                        list.Add(new DriveInfoDto
+                        {
+                            Name = d.Name,
+                            Label = lbl,
+                            TotalBytes = total,
+                            FreeBytes = free,
+                            UsedBytes = used,
+                            UsedPercent = pct,
+                        });
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        private TelemetrySnapshot CollectSnapshot()
+        {
+            double cpu = SampleCpu();
+            Win32.MEMORYSTATUSEX mem = Win32.GetMemoryStatus();
+            ulong ramTotal = mem.ullTotalPhys;
+            ulong ramUsed = ramTotal > mem.ullAvailPhys ? (ramTotal - mem.ullAvailPhys) : 0;
+            double ramPct = ramTotal > 0 ? Math.Round((ramUsed * 100.0) / ramTotal, 1) : mem.dwMemoryLoad;
+
+            double netDown, netUp;
+            SampleNet(out netDown, out netUp);
+
+            double diskR = 0, diskW = 0;
+            PerformanceCounter rc, wc;
+            lock (_lock)
+            {
+                rc = _diskReadCounter;
+                wc = _diskWriteCounter;
+            }
+            if (rc != null && wc != null)
+            {
+                try { diskR = Math.Max(0, rc.NextValue()); } catch { }
+                try { diskW = Math.Max(0, wc.NextValue()); } catch { }
+            }
+
+            _driveRefreshTick++;
+            if (_driveRefreshTick >= 10)
+            {
+                _driveRefreshTick = 0;
+                _cachedDrives = ReadDrives();
+            }
+
+            int vol;
+            bool muted;
+            Win32.GetMasterVolume(out vol, out muted);
+
+            bool hasBat = false, charging = false;
+            int batPct = 100;
+            try
+            {
+                PowerStatus ps = SystemInformation.PowerStatus;
+                if ((ps.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0 && ps.BatteryLifePercent <= 1.0f && ps.BatteryLifePercent >= 0f)
+                {
+                    hasBat = true;
+                    batPct = (int)Math.Round(ps.BatteryLifePercent * 100f);
+                    charging = ps.PowerLineStatus == PowerLineStatus.Online;
+                }
+            }
+            catch { }
+
+            long selfMem = 0;
+            try
+            {
+                using (Process self = Process.GetCurrentProcess())
+                {
+                    selfMem = self.WorkingSet64;
+                }
+            }
+            catch { }
+
+            double[] cHist, rHist, ndHist, nuHist;
+            lock (_lock)
+            {
+                if (_histCount < HistoryLen)
+                {
+                    _cpuHist[_histCount] = cpu;
+                    _ramHist[_histCount] = ramPct;
+                    _netDownHist[_histCount] = Math.Round(netDown / 1024.0, 1);
+                    _netUpHist[_histCount] = Math.Round(netUp / 1024.0, 1);
+                    _histCount++;
+                }
+                else
+                {
+                    Array.Copy(_cpuHist, 1, _cpuHist, 0, HistoryLen - 1);
+                    Array.Copy(_ramHist, 1, _ramHist, 0, HistoryLen - 1);
+                    Array.Copy(_netDownHist, 1, _netDownHist, 0, HistoryLen - 1);
+                    Array.Copy(_netUpHist, 1, _netUpHist, 0, HistoryLen - 1);
+                    _cpuHist[HistoryLen - 1] = cpu;
+                    _ramHist[HistoryLen - 1] = ramPct;
+                    _netDownHist[HistoryLen - 1] = Math.Round(netDown / 1024.0, 1);
+                    _netUpHist[HistoryLen - 1] = Math.Round(netUp / 1024.0, 1);
+                }
+
+                cHist = new double[_histCount];
+                rHist = new double[_histCount];
+                ndHist = new double[_histCount];
+                nuHist = new double[_histCount];
+                Array.Copy(_cpuHist, cHist, _histCount);
+                Array.Copy(_ramHist, rHist, _histCount);
+                Array.Copy(_netDownHist, ndHist, _histCount);
+                Array.Copy(_netUpHist, nuHist, _histCount);
+            }
+
+            long unixNow = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds;
+            return new TelemetrySnapshot
+            {
+                Timestamp = unixNow,
+                HostName = Environment.MachineName,
+                CpuName = _cpuName,
+                CpuCores = _cpuCores,
+                CpuPercent = cpu,
+                RamTotalBytes = ramTotal,
+                RamUsedBytes = ramUsed,
+                RamPercent = ramPct,
+                NetDownBytesPerSec = Math.Round(netDown, 1),
+                NetUpBytesPerSec = Math.Round(netUp, 1),
+                DiskReadBytesPerSec = Math.Round(diskR, 1),
+                DiskWriteBytesPerSec = Math.Round(diskW, 1),
+                UptimeSeconds = Win32.GetTickCount64() / 1000UL,
+                HasBattery = hasBat,
+                BatteryPercent = batPct,
+                IsCharging = charging,
+                MasterVolume = vol,
+                IsMuted = muted,
+                SelfMemBytes = selfMem,
+                Drives = _cachedDrives,
+                CpuHistory = cHist,
+                RamHistory = rHist,
+                NetDownHistoryKB = ndHist,
+                NetUpHistoryKB = nuHist,
+            };
+        }
+
+        public Task<HealthReportDto> RunHealthCheckAsync(SystemButler butler)
+        {
+            return Task.Factory.StartNew<HealthReportDto>(() =>
+            {
+                HealthReportDto rep = new HealthReportDto();
+                rep.CheckedAt = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds;
+                int score = 100;
+
+                TelemetrySnapshot snap = Latest;
+                rep.RamPercent = snap.RamPercent;
+
+                // 1. Memory load
+                if (snap.RamPercent > 85)
+                {
+                    score -= 18;
+                    rep.Issues.Add(new HealthIssueDto
+                    {
+                        Category = "memory",
+                        Severity = "bad",
+                        Title = "内存负载过高",
+                        Detail = string.Format("当前内存占用 {0:F1}%，建议立即释放内存。", snap.RamPercent),
+                    });
+                }
+                else if (snap.RamPercent > 70)
+                {
+                    score -= 8;
+                    rep.Issues.Add(new HealthIssueDto
+                    {
+                        Category = "memory",
+                        Severity = "warn",
+                        Title = "内存占用偏高",
+                        Detail = string.Format("当前内存占用 {0:F1}%，可通过一键加速回收空闲工作集。", snap.RamPercent),
+                    });
+                }
+                else
+                {
+                    rep.Issues.Add(new HealthIssueDto
+                    {
+                        Category = "memory",
+                        Severity = "good",
+                        Title = "内存状态健康",
+                        Detail = string.Format("当前内存占用 {0:F1}%，运行充裕流畅。", snap.RamPercent),
+                    });
+                }
+
+                // 2. Quick Junk check (temp + recycle bin)
+                long junkBytes = butler.QuickEstimateJunkBytes();
+                rep.ReclaimableJunkBytes = junkBytes;
+                if (junkBytes > 2L * 1024 * 1024 * 1024)
+                {
+                    score -= 20;
+                    rep.Issues.Add(new HealthIssueDto
+                    {
+                        Category = "junk",
+                        Severity = "bad",
+                        Title = "垃圾文件过多",
+                        Detail = "检测到约 " + FormatUtil.Bytes(junkBytes) + " 可安全清理的临时文件与回收站内容。",
+                    });
+                }
+                else if (junkBytes > 500L * 1024 * 1024)
+                {
+                    score -= 12;
+                    rep.Issues.Add(new HealthIssueDto
+                    {
+                        Category = "junk",
+                        Severity = "warn",
+                        Title = "存在可清理垃圾",
+                        Detail = "检测到约 " + FormatUtil.Bytes(junkBytes) + " 冗余文件，建议定期清理。",
+                    });
+                }
+                else if (junkBytes > 100L * 1024 * 1024)
+                {
+                    score -= 5;
+                    rep.Issues.Add(new HealthIssueDto
+                    {
+                        Category = "junk",
+                        Severity = "warn",
+                        Title = "少量临时缓存",
+                        Detail = "检测到约 " + FormatUtil.Bytes(junkBytes) + " 临时文件与回收站内容。",
+                    });
+                }
+                else
+                {
+                    rep.Issues.Add(new HealthIssueDto
+                    {
+                        Category = "junk",
+                        Severity = "good",
+                        Title = "系统空间整洁",
+                        Detail = "临时文件与回收站占用较少 (" + FormatUtil.Bytes(junkBytes) + ")。",
+                    });
+                }
+
+                // 3. Disk free space
+                bool diskBad = false, diskWarn = false;
+                string diskDetail = "所有磁盘剩余空间充足。";
+                List<DriveInfoDto> drives = ReadDrives();
+                for (int i = 0; i < drives.Count; i++)
+                {
+                    DriveInfoDto d = drives[i];
+                    if (d.TotalBytes <= 0) continue;
+                    double freePct = (d.FreeBytes * 100.0) / d.TotalBytes;
+                    if (freePct < 10.0)
+                    {
+                        diskBad = true;
+                        diskDetail = d.Name + " 剩余空间不足 10% (" + FormatUtil.Bytes(d.FreeBytes) + ")，请清理大文件。";
+                        break;
+                    }
+                    if (freePct < 20.0)
+                    {
+                        diskWarn = true;
+                        diskDetail = d.Name + " 剩余空间不足 20% (" + FormatUtil.Bytes(d.FreeBytes) + ")。";
+                    }
+                }
+                if (diskBad)
+                {
+                    score -= 15;
+                    rep.Issues.Add(new HealthIssueDto { Category = "disk", Severity = "bad", Title = "磁盘空间告急", Detail = diskDetail });
+                }
+                else if (diskWarn)
+                {
+                    score -= 6;
+                    rep.Issues.Add(new HealthIssueDto { Category = "disk", Severity = "warn", Title = "磁盘空间偏紧", Detail = diskDetail });
+                }
+                else
+                {
+                    rep.Issues.Add(new HealthIssueDto { Category = "disk", Severity = "good", Title = "磁盘空间健康", Detail = diskDetail });
+                }
+
+                // 4. Startup burden
+                List<StartupItemDto> startups = butler.GetStartupItems();
+                int enabledStartups = 0;
+                for (int i = 0; i < startups.Count; i++)
+                    if (startups[i].Enabled) enabledStartups++;
+                rep.StartupCount = enabledStartups;
+                if (enabledStartups > 12)
+                {
+                    score -= 12;
+                    rep.Issues.Add(new HealthIssueDto
+                    {
+                        Category = "startup",
+                        Severity = "warn",
+                        Title = "开机自启项过多",
+                        Detail = string.Format("当前启用 {0} 个开机自启项，可能拖慢启动速度。", enabledStartups),
+                    });
+                }
+                else if (enabledStartups > 7)
+                {
+                    score -= 5;
+                    rep.Issues.Add(new HealthIssueDto
+                    {
+                        Category = "startup",
+                        Severity = "warn",
+                        Title = "开机自启项适中偏多",
+                        Detail = string.Format("当前启用 {0} 个开机自启项，可按需关闭非必要项目。", enabledStartups),
+                    });
+                }
+                else
+                {
+                    rep.Issues.Add(new HealthIssueDto
+                    {
+                        Category = "startup",
+                        Severity = "good",
+                        Title = "开机启动精简",
+                        Detail = string.Format("当前仅启用 {0} 个开机自启项。", enabledStartups),
+                    });
+                }
+
+                // Top processes summary
+                List<ProcessItemDto> procs = butler.GetProcesses();
+                rep.ProcessCount = procs.Count;
+                for (int i = 0; i < Math.Min(3, procs.Count); i++)
+                {
+                    rep.HighMemProcesses.Add(string.Format("{0} ({1:F0} MB)", procs[i].Name, procs[i].MemMB));
+                }
+
+                rep.Score = Math.Max(0, Math.Min(100, score));
+                rep.Grade = rep.Score >= 90 ? "极佳" : (rep.Score >= 75 ? "良好" : (rep.Score >= 55 ? "亚健康" : "急需优化"));
+                return rep;
+            });
+        }
+
+        public void Dispose()
+        {
+            if (_timer != null)
+            {
+                _timer.Dispose();
+                _timer = null;
+            }
+            lock (_lock)
+            {
+                if (_diskReadCounter != null) { _diskReadCounter.Dispose(); _diskReadCounter = null; }
+                if (_diskWriteCounter != null) { _diskWriteCounter.Dispose(); _diskWriteCounter = null; }
+            }
+        }
+    }
+}

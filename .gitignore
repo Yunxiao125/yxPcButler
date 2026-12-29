@@ -1,0 +1,8 @@
+dist/
+build/out/
+build/res_cache/
+build/logo_base.png
+transfers/
+*.log
+*.user
+*.suo

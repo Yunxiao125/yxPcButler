@@ -1,0 +1,24 @@
+{
+  "name": "云霄电脑管家 · 手机端",
+  "short_name": "云霄管家",
+  "description": "局域网扫码直连电脑管家：体检监控、进程自启、垃圾大文件清理、远程控电脑、快传与剪贴板互传",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#101418",
+  "theme_color": "#101418",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
