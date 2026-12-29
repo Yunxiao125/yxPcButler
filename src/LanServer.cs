@@ -425,6 +425,11 @@ namespace YxPcButler
                         SendResponse(stream, "200 OK", "font/woff2", LoadStatic("hp-en.woff2.gz", true) ?? new byte[0], "public, max-age=604800");
                         return;
                     }
+                    if (path == "/fonts/hp-brush.woff2")
+                    {
+                        SendResponse(stream, "200 OK", "font/woff2", LoadStatic("hp-brush.woff2", false) ?? new byte[0], "public, max-age=604800");
+                        return;
+                    }
                     if (path == "/api/qr.png")
                     {
                         byte[] qr = QrEncoder.RenderPngBytes(GetPairingUrl(), 8, 4);
@@ -437,7 +442,7 @@ namespace YxPcButler
                         {
                             { "ok", true },
                             { "app", "yxPcButler" },
-                            { "version", "1.0.0" },
+                            { "version", "1.1.0" },
                             { "hostname", Environment.MachineName },
                             { "port", Port },
                         });
@@ -487,7 +492,7 @@ namespace YxPcButler
                         { "ok", true },
                         { "token", tok },
                         { "hostname", Environment.MachineName },
-                        { "version", "1.0.0" },
+                        { "version", "1.1.0" },
                     });
                     return;
                 }
@@ -527,6 +532,16 @@ namespace YxPcButler
                     }
                     client.SendTimeout = 300000;
                     SendFileDownload(stream, dto);
+                    return;
+                }
+
+                // Authenticated App Icon PNG endpoint for Mobile PWA
+                if (method == "GET" && path == "/api/icon.png")
+                {
+                    string ikey;
+                    queryParams.TryGetValue("key", out ikey);
+                    byte[] iconPng = IconCache.GetPngBytes(ikey);
+                    SendResponse(stream, "200 OK", "image/png", iconPng, "public, max-age=3600");
                     return;
                 }
 
@@ -581,6 +596,7 @@ namespace YxPcButler
             {
                 JunkCleanResultDto clean = _butler.CleanJunkAsync(new string[] { "temp" }).Result;
                 long freedRam = Win32.OptimizeSystemMemory();
+                _telemetry.TriggerMetaRefresh();
                 HealthReportDto rep = _telemetry.RunHealthCheckAsync(_butler).Result;
                 SendJson(stream, "200 OK", new Dictionary<string, object>
                 {

@@ -29,6 +29,7 @@ namespace YxPcButler
 
     public class AppConfig
     {
+        public int SchemaVersion { get; set; }
         public int Port { get; set; }
         public string PinCode { get; set; }
         public string PreferredLanIp { get; set; }
@@ -44,11 +45,12 @@ namespace YxPcButler
 
         public AppConfig()
         {
+            SchemaVersion = 0;
             Port = 19527;
             PinCode = "";
             PreferredLanIp = "";
-            Theme = "bombarda";
-            FontKey = "xiaowei";
+            Theme = "holywhite";
+            FontKey = "brush";
             CustomTextColor = "";
             CustomLogoPath = "";
             Autostart = false;
@@ -133,8 +135,18 @@ namespace YxPcButler
                 if (cfg == null) cfg = new AppConfig();
                 if (cfg.Port < 1024 || cfg.Port > 65535) cfg.Port = 19527;
                 if (string.IsNullOrEmpty(cfg.PinCode) || cfg.PinCode.Length != 6) cfg.PinCode = GeneratePin();
-                if (string.IsNullOrEmpty(cfg.Theme)) cfg.Theme = "bombarda";
-                if (string.IsNullOrEmpty(cfg.FontKey)) cfg.FontKey = "xiaowei";
+
+                // Migrate older configs (v1.0.0 / v1.1-draft) to Pure Holy-White theme & Ma Shan Zheng default font
+                if (cfg.SchemaVersion < 3)
+                {
+                    cfg.Theme = "holywhite";
+                    cfg.FontKey = "brush";
+                    cfg.CustomTextColor = "";
+                    cfg.TrayHidden = false;
+                    cfg.SchemaVersion = 3;
+                }
+                if (string.IsNullOrEmpty(cfg.Theme)) cfg.Theme = "holywhite";
+                if (string.IsNullOrEmpty(cfg.FontKey)) cfg.FontKey = "brush";
                 if (cfg.PairedDevices == null) cfg.PairedDevices = new List<PairedDevice>();
                 if (string.IsNullOrEmpty(cfg.TransferDir)) cfg.TransferDir = DefaultTransferDir;
                 try { Directory.CreateDirectory(DirPath); } catch { }
@@ -187,7 +199,7 @@ namespace YxPcButler
             if (b < 1024L) return b + " B";
             if (b < 1024L * 1024L) return (b / 1024.0).ToString("F1") + " KB";
             if (b < 1024L * 1024L * 1024L) return (b / (1024.0 * 1024.0)).ToString("F1") + " MB";
-            return (b / (1024.0 * 1024.0 * 1024.0)).ToString("F2") + " GB";
+            return (b / (1024.0 * 1024.0 * 1024.0)).ToString("F1") + " GB";
         }
 
         public static string Speed(double bytesPerSec)
@@ -213,19 +225,58 @@ namespace YxPcButler
         public class Palette
         {
             public string Name;
+            public bool IsLight;
             public Color BgBase, BgBar, Surface, Surface2, SurfaceHover, Border, BorderStrong;
             public Color TitleCore, H2Color, Text, TextStrong, Muted, Dim, Accent, BtnGradA, BtnGradB;
-            public Color GlowCore, GlowStroke, GlowHalo, CardCenter;
+            public Color PrimaryGradA, PrimaryGradB, PrimaryFg, AccentSoft;
+            public Color GlowCore, GlowStroke, GlowHalo;
             public bool DarkCoreGlow;
             public Color Good, Warn, Bad;
+            public Color ScrollThumb;
         }
 
         public static readonly Dictionary<string, Palette> Palettes = new Dictionary<string, Palette>
         {
             {
+                "holywhite", new Palette
+                {
+                    Name = "纯圣白 · 微软蓝绿",
+                    IsLight = true,
+                    BgBase = (Color)ColorConverter.ConvertFromString("#FFFFFF"),
+                    BgBar = (Color)ColorConverter.ConvertFromString("#EEF6FA"),
+                    Surface = (Color)ColorConverter.ConvertFromString("#FFFFFF"),
+                    Surface2 = (Color)ColorConverter.ConvertFromString("#EAF3F7"),
+                    SurfaceHover = (Color)ColorConverter.ConvertFromString("#DFF0F5"),
+                    Border = (Color)ColorConverter.ConvertFromString("#DAE8EE"),
+                    BorderStrong = (Color)ColorConverter.ConvertFromString("#008FA0"),
+                    TitleCore = (Color)ColorConverter.ConvertFromString("#0B2228"),
+                    H2Color = (Color)ColorConverter.ConvertFromString("#102C34"),
+                    Text = (Color)ColorConverter.ConvertFromString("#1E363E"),
+                    TextStrong = (Color)ColorConverter.ConvertFromString("#081B22"),
+                    Muted = (Color)ColorConverter.ConvertFromString("#5A7680"),
+                    Dim = (Color)ColorConverter.ConvertFromString("#86A0AA"),
+                    Accent = (Color)ColorConverter.ConvertFromString("#008FA0"),
+                    AccentSoft = (Color)ColorConverter.ConvertFromString("#E3F4F6"),
+                    BtnGradA = (Color)ColorConverter.ConvertFromString("#FFFFFF"),
+                    BtnGradB = (Color)ColorConverter.ConvertFromString("#EDF6F9"),
+                    PrimaryGradA = (Color)ColorConverter.ConvertFromString("#0078D4"),
+                    PrimaryGradB = (Color)ColorConverter.ConvertFromString("#00A896"),
+                    PrimaryFg = (Color)ColorConverter.ConvertFromString("#FFFFFF"),
+                    GlowCore = (Color)ColorConverter.ConvertFromString("#081B22"),
+                    GlowStroke = (Color)ColorConverter.ConvertFromString("#DCEFF4"),
+                    GlowHalo = (Color)ColorConverter.ConvertFromString("#009FB0"),
+                    DarkCoreGlow = true,
+                    Good = (Color)ColorConverter.ConvertFromString("#0E9F74"),
+                    Warn = (Color)ColorConverter.ConvertFromString("#D98A18"),
+                    Bad = (Color)ColorConverter.ConvertFromString("#DC4C4C"),
+                    ScrollThumb = (Color)ColorConverter.ConvertFromString("#BDD4DC"),
+                }
+            },
+            {
                 "bombarda", new Palette
                 {
                     Name = "爆破圣银星尘",
+                    IsLight = false,
                     BgBase = (Color)ColorConverter.ConvertFromString("#101418"),
                     BgBar = (Color)ColorConverter.ConvertFromString("#0C1014"),
                     Surface = (Color)ColorConverter.ConvertFromString("#161C22"),
@@ -240,22 +291,27 @@ namespace YxPcButler
                     Muted = (Color)ColorConverter.ConvertFromString("#9AA8B6"),
                     Dim = (Color)ColorConverter.ConvertFromString("#6C7A88"),
                     Accent = (Color)ColorConverter.ConvertFromString("#CFDBE6"),
+                    AccentSoft = (Color)ColorConverter.ConvertFromString("#222D36"),
                     BtnGradA = (Color)ColorConverter.ConvertFromString("#1B2229"),
                     BtnGradB = (Color)ColorConverter.ConvertFromString("#343E48"),
+                    PrimaryGradA = (Color)ColorConverter.ConvertFromString("#0078D4"),
+                    PrimaryGradB = (Color)ColorConverter.ConvertFromString("#00A896"),
+                    PrimaryFg = (Color)ColorConverter.ConvertFromString("#FFFFFF"),
                     GlowCore = (Color)ColorConverter.ConvertFromString("#08090B"),
                     GlowStroke = (Color)ColorConverter.ConvertFromString("#F2F6FA"),
                     GlowHalo = (Color)ColorConverter.ConvertFromString("#BAC8D4"),
-                    CardCenter = (Color)ColorConverter.ConvertFromString("#26303A"),
                     DarkCoreGlow = true,
                     Good = (Color)ColorConverter.ConvertFromString("#67D6A0"),
                     Warn = (Color)ColorConverter.ConvertFromString("#E8C56C"),
                     Bad = (Color)ColorConverter.ConvertFromString("#EB7373"),
+                    ScrollThumb = (Color)ColorConverter.ConvertFromString("#3A4856"),
                 }
             },
             {
                 "patronus", new Palette
                 {
                     Name = "守护神暗黑冰蓝",
+                    IsLight = false,
                     BgBase = (Color)ColorConverter.ConvertFromString("#050B12"),
                     BgBar = (Color)ColorConverter.ConvertFromString("#07101A"),
                     Surface = (Color)ColorConverter.ConvertFromString("#09141F"),
@@ -270,22 +326,27 @@ namespace YxPcButler
                     Muted = (Color)ColorConverter.ConvertFromString("#84B8CF"),
                     Dim = (Color)ColorConverter.ConvertFromString("#5B8CA4"),
                     Accent = (Color)ColorConverter.ConvertFromString("#60D0F2"),
+                    AccentSoft = (Color)ColorConverter.ConvertFromString("#0E2A3D"),
                     BtnGradA = (Color)ColorConverter.ConvertFromString("#072030"),
                     BtnGradB = (Color)ColorConverter.ConvertFromString("#124866"),
+                    PrimaryGradA = (Color)ColorConverter.ConvertFromString("#0078D4"),
+                    PrimaryGradB = (Color)ColorConverter.ConvertFromString("#00B4A6"),
+                    PrimaryFg = (Color)ColorConverter.ConvertFromString("#FFFFFF"),
                     GlowCore = (Color)ColorConverter.ConvertFromString("#0A293D"),
                     GlowStroke = (Color)ColorConverter.ConvertFromString("#DAF8FF"),
                     GlowHalo = (Color)ColorConverter.ConvertFromString("#60D0F2"),
-                    CardCenter = (Color)ColorConverter.ConvertFromString("#1A4E68"),
                     DarkCoreGlow = true,
                     Good = (Color)ColorConverter.ConvertFromString("#5DE0B8"),
                     Warn = (Color)ColorConverter.ConvertFromString("#E8C872"),
                     Bad = (Color)ColorConverter.ConvertFromString("#F07878"),
+                    ScrollThumb = (Color)ColorConverter.ConvertFromString("#234968"),
                 }
             },
             {
                 "obsidian", new Palette
                 {
                     Name = "暗夜墨黑金晕",
+                    IsLight = false,
                     BgBase = (Color)ColorConverter.ConvertFromString("#070B10"),
                     BgBar = (Color)ColorConverter.ConvertFromString("#0A0E14"),
                     Surface = (Color)ColorConverter.ConvertFromString("#11151C"),
@@ -300,16 +361,20 @@ namespace YxPcButler
                     Muted = (Color)ColorConverter.ConvertFromString("#B4AA8E"),
                     Dim = (Color)ColorConverter.ConvertFromString("#7F7864"),
                     Accent = (Color)ColorConverter.ConvertFromString("#D6CAA2"),
+                    AccentSoft = (Color)ColorConverter.ConvertFromString("#262219"),
                     BtnGradA = (Color)ColorConverter.ConvertFromString("#161920"),
                     BtnGradB = (Color)ColorConverter.ConvertFromString("#2A261B"),
+                    PrimaryGradA = (Color)ColorConverter.ConvertFromString("#B59A5A"),
+                    PrimaryGradB = (Color)ColorConverter.ConvertFromString("#E2CE94"),
+                    PrimaryFg = (Color)ColorConverter.ConvertFromString("#111419"),
                     GlowCore = (Color)ColorConverter.ConvertFromString("#08090B"),
                     GlowStroke = (Color)ColorConverter.ConvertFromString("#FAF4DC"),
                     GlowHalo = (Color)ColorConverter.ConvertFromString("#D6CAA2"),
-                    CardCenter = (Color)ColorConverter.ConvertFromString("#1A2836"),
                     DarkCoreGlow = true,
                     Good = (Color)ColorConverter.ConvertFromString("#7ED9A4"),
                     Warn = (Color)ColorConverter.ConvertFromString("#EED07A"),
                     Bad = (Color)ColorConverter.ConvertFromString("#EB7B7B"),
+                    ScrollThumb = (Color)ColorConverter.ConvertFromString("#4E4634"),
                 }
             },
         };
@@ -317,7 +382,7 @@ namespace YxPcButler
         public static Palette GetPalette(string themeKey)
         {
             Palette p;
-            if (!Palettes.TryGetValue(themeKey ?? "", out p)) p = Palettes["bombarda"];
+            if (!Palettes.TryGetValue(themeKey ?? "", out p)) p = Palettes["holywhite"];
             return p;
         }
 
@@ -362,14 +427,14 @@ namespace YxPcButler
                 string cn = EnsureFontDir("magic", "hp-cn.ttf") + "#哈利波特魔幻宋云霄体";
                 return new FontFamily(en + ", " + cn + ", Microsoft YaHei");
             }
-            if (fontKey == "brush")
+            if (fontKey == "xiaowei")
             {
-                string br = EnsureFontDir("brush", "hp-brush.ttf") + "#Ma Shan Zheng";
-                return new FontFamily(en + ", " + br + ", Microsoft YaHei");
+                string xw = EnsureFontDir("xiaowei", "hp-xiaowei.ttf") + "#ZCOOL XiaoWei";
+                return new FontFamily(en + ", " + xw + ", Microsoft YaHei");
             }
-            // default: xiaowei (clean, sharp, luxury readable)
-            string xw = EnsureFontDir("xiaowei", "hp-xiaowei.ttf") + "#ZCOOL XiaoWei";
-            return new FontFamily(en + ", " + xw + ", Microsoft YaHei");
+            // default: brush (马善政毛笔)
+            string br = EnsureFontDir("brush", "hp-brush.ttf") + "#Ma Shan Zheng";
+            return new FontFamily(en + ", " + br + ", Microsoft YaHei");
         }
 
         public static FontFamily BuildDisplayEnFont()
@@ -399,13 +464,30 @@ namespace YxPcButler
             res["Surface2Brush"] = FreezeBrush(p.Surface2);
             res["SurfaceHoverBrush"] = FreezeBrush(p.SurfaceHover);
             res["BorderBrush"] = FreezeBrush(p.Border);
+            res["AccentSoftBrush"] = FreezeBrush(p.AccentSoft);
             res["GoodBrush"] = FreezeBrush(p.Good);
             res["WarnBrush"] = FreezeBrush(p.Warn);
             res["BadBrush"] = FreezeBrush(p.Bad);
+            res["ScrollThumbBrush"] = FreezeBrush(p.ScrollThumb);
 
-            LinearGradientBrush g = new LinearGradientBrush(p.BtnGradA, p.BtnGradB, 35);
+            LinearGradientBrush g = new LinearGradientBrush(p.BtnGradA, p.BtnGradB, 90);
             g.Freeze();
             res["BtnBgBrush"] = g;
+
+            LinearGradientBrush pg = new LinearGradientBrush(p.PrimaryGradA, p.PrimaryGradB, 0);
+            pg.Freeze();
+            res["PrimaryBgBrush"] = pg;
+            res["PrimaryFgBrush"] = FreezeBrush(p.PrimaryFg);
+
+            LinearGradientBrush vgrad = new LinearGradientBrush(p.PrimaryGradB, p.PrimaryGradA, 90);
+            vgrad.Freeze();
+            res["CapsuleFillBrush"] = vgrad;
+
+            LinearGradientBrush heroTint = p.IsLight
+                ? new LinearGradientBrush((Color)ColorConverter.ConvertFromString("#EAF6FA"), (Color)ColorConverter.ConvertFromString("#FFFFFF"), 90)
+                : new LinearGradientBrush(p.Surface, p.BgBase, 90);
+            heroTint.Freeze();
+            res["HeroBgBrush"] = heroTint;
 
             Palette fp;
             Color c;

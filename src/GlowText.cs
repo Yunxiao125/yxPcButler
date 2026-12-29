@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Shapes;
 
 namespace YxPcButler
 {
@@ -14,8 +15,8 @@ namespace YxPcButler
         private string _text = "";
         private double _fontSize = 20;
         private FontWeight _fontWeight = FontWeights.Bold;
-        private string _themeKey = "bombarda";
-        private string _fontKey = "xiaowei";
+        private string _themeKey = "holywhite";
+        private string _fontKey = "brush";
         private string _customColor = "";
         private double _strokeScale = 1.0;
         private bool _forceEnFont;
@@ -66,8 +67,8 @@ namespace YxPcButler
 
         public void SetThemeAndFont(string themeKey, string fontKey, string customColor)
         {
-            _themeKey = themeKey ?? "bombarda";
-            _fontKey = fontKey ?? "xiaowei";
+            _themeKey = themeKey ?? "holywhite";
+            _fontKey = fontKey ?? "brush";
             _customColor = customColor ?? "";
             Rebuild();
         }
@@ -122,7 +123,7 @@ namespace YxPcButler
             {
                 cCore = (Color)ColorConverter.ConvertFromString("#08090B");
                 cStroke = (Color)ColorConverter.ConvertFromString("#F4F7FA");
-                cHalo = (Color)ColorConverter.ConvertFromString("#BAC8D4");
+                cHalo = (Color)ColorConverter.ConvertFromString("#98BCC4");
                 darkCore = true;
             }
 
@@ -130,14 +131,14 @@ namespace YxPcButler
             SolidColorBrush strokeBrush = new SolidColorBrush(cStroke); strokeBrush.Freeze();
             SolidColorBrush coreBrush = new SolidColorBrush(cCore); coreBrush.Freeze();
 
-            double haloBlur = Math.Max(2.0, Math.Min(8.0, _fontSize * 0.13));
-            double rimBlur = Math.Max(1.8, Math.Min(7.0, _fontSize * 0.10));
+            double haloBlur = Math.Max(2.0, Math.Min(7.0, _fontSize * 0.12));
+            double rimBlur = Math.Max(1.6, Math.Min(6.0, _fontSize * 0.09));
 
             _haloPath.Data = geo;
             _haloPath.Stroke = haloBrush;
-            _haloPath.StrokeThickness = stroke * 1.4;
+            _haloPath.StrokeThickness = stroke * 1.35;
             _haloPath.Fill = null;
-            _haloPath.Opacity = darkCore ? 0.65 : 0.42;
+            _haloPath.Opacity = darkCore ? 0.58 : 0.4;
             _haloPath.Effect = new BlurEffect { Radius = haloBlur };
 
             _mainPath.Data = geo;
@@ -149,11 +150,177 @@ namespace YxPcButler
                 Color = cHalo,
                 BlurRadius = rimBlur,
                 ShadowDepth = 0,
-                Opacity = darkCore ? 0.72 : 0.45,
+                Opacity = darkCore ? 0.65 : 0.42,
             };
 
             Width = Math.Ceiling(ft.Width) + 8;
             Height = Math.Ceiling(ft.Height) + 6;
+        }
+    }
+
+    /// <summary>
+    /// Crisp circular donut ring gauge (CPU / RAM / Disk / Health Score).
+    /// </summary>
+    public class RingGaugeControl : Grid
+    {
+        private readonly double _size;
+        private readonly double _stroke;
+        private readonly System.Windows.Shapes.Path _arcPath = new System.Windows.Shapes.Path();
+        private readonly TextBlock _valText = new TextBlock();
+        private readonly TextBlock _subText = new TextBlock();
+
+        public RingGaugeControl(double size, double stroke, double valFontSize)
+        {
+            _size = size;
+            _stroke = stroke;
+            Width = size;
+            Height = size;
+            HorizontalAlignment = HorizontalAlignment.Center;
+            VerticalAlignment = VerticalAlignment.Center;
+
+            Ellipse innerFill = new Ellipse
+            {
+                Width = size - stroke * 1.6,
+                Height = size - stroke * 1.6,
+                Opacity = 0.45,
+            };
+            innerFill.SetResourceReference(Shape.FillProperty, "AccentSoftBrush");
+            Children.Add(innerFill);
+
+            Ellipse track = new Ellipse
+            {
+                Width = size - stroke,
+                Height = size - stroke,
+                StrokeThickness = stroke,
+            };
+            track.SetResourceReference(Shape.StrokeProperty, "Surface2Brush");
+            Children.Add(track);
+
+            _arcPath.StrokeThickness = stroke;
+            _arcPath.StrokeStartLineCap = PenLineCap.Round;
+            _arcPath.StrokeEndLineCap = PenLineCap.Round;
+            _arcPath.SetResourceReference(Shape.StrokeProperty, "AccentBrush");
+            Children.Add(_arcPath);
+
+            StackPanel center = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            _valText.Text = "--";
+            _valText.FontSize = valFontSize;
+            _valText.FontWeight = FontWeights.Bold;
+            _valText.HorizontalAlignment = HorizontalAlignment.Center;
+            _valText.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+            center.Children.Add(_valText);
+
+            _subText.Text = "";
+            _subText.FontSize = Math.Max(9.5, valFontSize * 0.56);
+            _subText.HorizontalAlignment = HorizontalAlignment.Center;
+            _subText.Margin = new Thickness(0, -1, 0, 0);
+            _subText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            center.Children.Add(_subText);
+
+            Children.Add(center);
+        }
+
+        public void SetValue(double percent, string displayText, string subText, bool highIsGood)
+        {
+            double clamped = Math.Max(0, Math.Min(100, percent));
+            _valText.Text = displayText ?? (Math.Round(clamped).ToString() + "%");
+            _subText.Text = subText ?? "";
+            _subText.Visibility = string.IsNullOrEmpty(subText) ? Visibility.Collapsed : Visibility.Visible;
+
+            if (clamped <= 0.1)
+            {
+                _arcPath.Data = null;
+                return;
+            }
+            double angle = clamped >= 100 ? 359.6 : (clamped * 3.6);
+            double r = (_size - _stroke) / 2.0;
+            double cx = _size / 2.0;
+            double cy = _size / 2.0;
+            double rad = (angle - 90.0) * Math.PI / 180.0;
+            Point start = new Point(cx, cy - r);
+            Point end = new Point(cx + r * Math.Cos(rad), cy + r * Math.Sin(rad));
+
+            PathFigure pf = new PathFigure { StartPoint = start };
+            pf.Segments.Add(new ArcSegment
+            {
+                Point = end,
+                Size = new Size(r, r),
+                IsLargeArc = angle > 180.0,
+                SweepDirection = SweepDirection.Clockwise,
+            });
+            PathGeometry pg = new PathGeometry();
+            pg.Figures.Add(pf);
+            _arcPath.Data = pg;
+
+            if (highIsGood)
+                _arcPath.SetResourceReference(Shape.StrokeProperty, clamped >= 85 ? "GoodBrush" : (clamped >= 60 ? "WarnBrush" : "BadBrush"));
+            else
+                _arcPath.SetResourceReference(Shape.StrokeProperty, clamped >= 90 ? "BadBrush" : (clamped >= 76 ? "WarnBrush" : "AccentBrush"));
+        }
+    }
+
+    /// <summary>
+    /// Microsoft PC Manager style vertical capsule bar (e.g. 64% 内存 / 1.8GB 临时文件).
+    /// </summary>
+    public class VerticalCapsuleGauge : StackPanel
+    {
+        private readonly double _trackHeight;
+        private readonly Border _fill = new Border();
+        private readonly TextBlock _valText = new TextBlock();
+        private readonly TextBlock _labelText = new TextBlock();
+
+        public VerticalCapsuleGauge(string label, double trackHeight, double valFontSize)
+        {
+            _trackHeight = trackHeight;
+            Orientation = Orientation.Horizontal;
+            VerticalAlignment = VerticalAlignment.Center;
+
+            Border track = new Border
+            {
+                Width = 7,
+                Height = trackHeight,
+                CornerRadius = new CornerRadius(3.5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 9, 0),
+                ClipToBounds = true,
+            };
+            track.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
+
+            _fill.CornerRadius = new CornerRadius(3.5);
+            _fill.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _fill.VerticalAlignment = VerticalAlignment.Bottom;
+            _fill.Height = 8;
+            _fill.SetResourceReference(Border.BackgroundProperty, "CapsuleFillBrush");
+            track.Child = _fill;
+            Children.Add(track);
+
+            StackPanel texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            _valText.Text = "--";
+            _valText.FontSize = valFontSize;
+            _valText.FontWeight = FontWeights.Bold;
+            _valText.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+            _labelText.Text = label;
+            _labelText.FontSize = 11.5;
+            _labelText.Margin = new Thickness(0, 1, 0, 0);
+            _labelText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            texts.Children.Add(_valText);
+            texts.Children.Add(_labelText);
+            Children.Add(texts);
+        }
+
+        public void SetValue(double percent, string displayValue, string labelOverride)
+        {
+            double clamped = Math.Max(0, Math.Min(100, percent));
+            _fill.Height = Math.Max(5, _trackHeight * (clamped / 100.0));
+            _valText.Text = displayValue;
+            if (!string.IsNullOrEmpty(labelOverride)) _labelText.Text = labelOverride;
+            if (clamped >= 90) _fill.SetResourceReference(Border.BackgroundProperty, "BadBrush");
+            else if (clamped >= 78) _fill.SetResourceReference(Border.BackgroundProperty, "WarnBrush");
+            else _fill.SetResourceReference(Border.BackgroundProperty, "CapsuleFillBrush");
         }
     }
 }

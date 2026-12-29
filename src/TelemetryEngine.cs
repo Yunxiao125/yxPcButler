@@ -48,6 +48,11 @@ namespace YxPcButler
         public int MasterVolume { get; set; }
         public bool IsMuted { get; set; }
         public long SelfMemBytes { get; set; }
+        public long TempJunkBytes { get; set; }
+        public int RunningAppCount { get; set; }
+        public int ProcessCount { get; set; }
+        public int EnabledStartupCount { get; set; }
+        public int TotalStartupCount { get; set; }
         public List<DriveInfoDto> Drives { get; set; }
         public double[] CpuHistory { get; set; }
         public double[] RamHistory { get; set; }
@@ -124,6 +129,13 @@ namespace YxPcButler
         private PerformanceCounter _diskWriteCounter;
         private bool _diskCounterAttempted;
         private int _driveRefreshTick;
+        private int _metaRefreshTick;
+        private long _cachedTempBytes;
+        private int _cachedEnabledStartups;
+        private int _cachedTotalStartups;
+        private int _cachedRunningApps;
+        private int _cachedProcCount;
+        private bool _metaRefreshing;
         private List<DriveInfoDto> _cachedDrives = new List<DriveInfoDto>();
         private TelemetrySnapshot _latest;
 
@@ -150,6 +162,35 @@ namespace YxPcButler
             if (_timer != null) return;
             _timer = new System.Threading.Timer(OnTick, null, 1000, 1000);
             Task.Factory.StartNew(InitDiskCountersSafe);
+            TriggerMetaRefresh();
+        }
+
+        public void TriggerMetaRefresh()
+        {
+            if (_metaRefreshing) return;
+            _metaRefreshing = true;
+            Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    SystemButler tmpButler = new SystemButler();
+                    long tempBytes = tmpButler.QuickEstimateJunkBytes();
+                    List<StartupItemDto> st = tmpButler.GetStartupItems();
+                    int stEn = 0;
+                    for (int i = 0; i < st.Count; i++) if (st[i].Enabled) stEn++;
+                    List<ProcessItemDto> procs = tmpButler.GetProcessesLightCounts();
+                    int apps = 0;
+                    for (int i = 0; i < procs.Count; i++) if (procs[i].Category == "应用") apps++;
+
+                    _cachedTempBytes = tempBytes;
+                    _cachedTotalStartups = st.Count;
+                    _cachedEnabledStartups = stEn;
+                    _cachedProcCount = procs.Count;
+                    _cachedRunningApps = apps;
+                }
+                catch { }
+                finally { _metaRefreshing = false; }
+            });
         }
 
         public TelemetrySnapshot Latest
@@ -361,6 +402,12 @@ namespace YxPcButler
                 _driveRefreshTick = 0;
                 _cachedDrives = ReadDrives();
             }
+            _metaRefreshTick++;
+            if (_metaRefreshTick >= 25)
+            {
+                _metaRefreshTick = 0;
+                TriggerMetaRefresh();
+            }
 
             int vol;
             bool muted;
@@ -445,6 +492,11 @@ namespace YxPcButler
                 MasterVolume = vol,
                 IsMuted = muted,
                 SelfMemBytes = selfMem,
+                TempJunkBytes = _cachedTempBytes,
+                RunningAppCount = _cachedRunningApps,
+                ProcessCount = _cachedProcCount,
+                EnabledStartupCount = _cachedEnabledStartups,
+                TotalStartupCount = _cachedTotalStartups,
                 Drives = _cachedDrives,
                 CpuHistory = cHist,
                 RamHistory = rHist,

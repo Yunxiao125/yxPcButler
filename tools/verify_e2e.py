@@ -120,17 +120,18 @@ def main():
     check_process_and_mem()
 
     # Static assets
-    for path in ["/", "/manifest.json", "/sw.js", "/icon-192.png", "/logo.png", "/fonts/hp-en.woff2"]:
+    for path in ["/", "/manifest.json", "/sw.js", "/icon-192.png", "/logo.png", "/fonts/hp-en.woff2", "/fonts/hp-brush.woff2"]:
         c, b, _ = http_req(base + path)
         assert c == 200 and len(b) > 100, f"Static {path} failed: {c}, len={len(b)}"
-    print("[OK] All PWA static assets return HTTP 200")
+    print("[OK] All PWA static assets (incl. hp-brush.woff2) return HTTP 200")
 
     verify_qr(base)
 
     # Ping
     c, b, _ = http_req(base + "/api/ping")
-    assert c == 200 and json.loads(b)["ok"] is True
-    print("[OK] /api/ping OK")
+    pj = json.loads(b)
+    assert c == 200 and pj["ok"] is True and pj["version"] == "1.1.0", f"Bad ping: {pj}"
+    print("[OK] /api/ping v1.1.0 OK")
 
     # Auth enforcement
     c, _, _ = http_req(base + "/api/telemetry")
@@ -158,17 +159,20 @@ def main():
     assert c == 200 and json.loads(b)["ok"] is True
     print(f"[OK] Memory optimize: freed={json.loads(b)['freedText']}")
 
-    # Module 2: Processes & Startup
+    # Module 2: Processes & Startup + Real App Icon PNG endpoint
     c, b, _ = http_req(base + "/api/processes", headers=auth_hdr)
     procs = json.loads(b)["processes"]
     assert c == 200 and len(procs) > 10
+    sample_key = next((p.get("IconKey") for p in procs if p.get("IconKey") and p.get("IconKey") != "default_sys"), "default_sys")
+    c_ico, ico_bytes, _ = http_req(base + f"/api/icon.png?key={sample_key}&token={token}")
+    assert c_ico == 200 and ico_bytes[:4] == b"\x89PNG", f"Bad icon PNG: {c_ico}, magic={ico_bytes[:4]}"
     c, b, _ = http_req(base + "/api/processes/kill", "POST", json.dumps({"pid": 4}).encode(),
                        dict(auth_hdr, **{"Content-Type": "application/json"}))
     assert c == 200 and json.loads(b)["ok"] is False, "Protected PID 4 should be blocked!"
     c, b, _ = http_req(base + "/api/startup", headers=auth_hdr)
     st_items = json.loads(b)["items"]
     assert c == 200 and isinstance(st_items, list)
-    print(f"[OK] Processes ({len(procs)}), protected PID blocked, Startup items ({len(st_items)})")
+    print(f"[OK] Processes ({len(procs)}), real icon PNG ({sample_key}, {len(ico_bytes)}B), protected PID blocked, Startup items ({len(st_items)})")
 
     # Module 3: Junk & Large Files
     c, b, _ = http_req(base + "/api/junk/scan", "POST", b"{}", auth_hdr)

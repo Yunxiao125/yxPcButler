@@ -1,6 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows.Media.Imaging;
 
 namespace YxPcButler
 {
@@ -106,7 +114,7 @@ namespace YxPcButler
         public const byte VK_UP = 0x26;
         public const byte VK_RIGHT = 0x27;
         public const byte VK_DOWN = 0x28;
-        public const byte VK_MENU = 0x12;     // Alt
+        public const byte VK_MENU = 0x12;
         public const byte VK_LWIN = 0x5B;
         public const byte VK_D = 0x44;
         public const byte VK_VOLUME_MUTE = 0xAD;
@@ -119,6 +127,10 @@ namespace YxPcButler
         private const uint WM_SYSCOMMAND = 0x0112;
         private const int SC_MONITORPOWER = 0xF170;
         private const int MONITOR_OFF = 2;
+
+        private const uint PROCESS_QUERY_INFORMATION = 0x0400;
+        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        private const uint PROCESS_SET_QUOTA = 0x0100;
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool GetSystemTimes(out FILETIME lpIdleTime, out FILETIME lpKernelTime, out FILETIME lpUserTime);
@@ -174,8 +186,79 @@ namespace YxPcButler
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr hObject);
 
-        private const uint PROCESS_QUERY_INFORMATION = 0x0400;
-        private const uint PROCESS_SET_QUOTA = 0x0100;
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowTextLength(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        public static Dictionary<int, string> GetVisibleWindowTitlesByPid()
+        {
+            Dictionary<int, string> map = new Dictionary<int, string>();
+            try
+            {
+                StringBuilder sb = new StringBuilder(256);
+                EnumWindows((hWnd, lParam) =>
+                {
+                    try
+                    {
+                        if (!IsWindowVisible(hWnd)) return true;
+                        int len = GetWindowTextLength(hWnd);
+                        if (len <= 0) return true;
+                        uint upid;
+                        GetWindowThreadProcessId(hWnd, out upid);
+                        int pid = (int)upid;
+                        if (pid <= 4 || map.ContainsKey(pid)) return true;
+                        sb.Length = 0;
+                        int copied = GetWindowText(hWnd, sb, sb.Capacity);
+                        if (copied > 0)
+                        {
+                            string t = sb.ToString().Trim();
+                            if (!string.IsNullOrEmpty(t) &&
+                                !string.Equals(t, "Program Manager", StringComparison.OrdinalIgnoreCase))
+                            {
+                                map[pid] = t;
+                            }
+                        }
+                    }
+                    catch { }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            return map;
+        }
+
+        public static string GetProcessExecutablePath(int pid)
+        {
+            if (pid <= 4) return "";
+            IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (h == IntPtr.Zero) return "";
+            try
+            {
+                StringBuilder sb = new StringBuilder(1024);
+                int cap = sb.Capacity;
+                if (QueryFullProcessImageName(h, 0, sb, ref cap) && cap > 0)
+                    return sb.ToString(0, cap);
+                return "";
+            }
+            catch { return ""; }
+            finally { CloseHandle(h); }
+        }
 
         public static MEMORYSTATUSEX GetMemoryStatus()
         {
@@ -365,11 +448,11 @@ namespace YxPcButler
             IMMDevice device = null;
             try
             {
-                int hr = enumerator.GetDefaultAudioEndpoint(0, 1, out device); // eRender, eMultimedia
+                int hr = enumerator.GetDefaultAudioEndpoint(0, 1, out device);
                 if (hr != 0 || device == null) return null;
                 Guid iid = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
                 object o = null;
-                hr = device.Activate(ref iid, 23, IntPtr.Zero, out o); // CLSCTX_ALL
+                hr = device.Activate(ref iid, 23, IntPtr.Zero, out o);
                 if (hr != 0 || o == null) return null;
                 return (IAudioEndpointVolume)o;
             }
@@ -448,6 +531,215 @@ namespace YxPcButler
             {
                 if (vol != null) Marshal.ReleaseComObject(vol);
             }
+        }
+    }
+
+    /// <summary>
+    /// Thread-safe extracted Windows application icon cache.
+    /// Serves frozen WPF BitmapSources for desktop UI and PNG byte[] for /api/icon.png (Mobile PWA).
+    /// </summary>
+    public static class IconCache
+    {
+        public const string DefaultKey = "default_sys";
+        private static readonly object Sync = new object();
+        private static readonly Dictionary<string, byte[]> PngMap = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, BitmapSource> WpfMap = new Dictionary<string, BitmapSource>(StringComparer.OrdinalIgnoreCase);
+        private static readonly byte[] DefaultPng;
+        private static readonly BitmapSource DefaultBmp;
+
+        static IconCache()
+        {
+            DefaultPng = CreateDefaultIconPng();
+            DefaultBmp = BytesToFrozenBitmap(DefaultPng);
+            PngMap[DefaultKey] = DefaultPng;
+            if (DefaultBmp != null) WpfMap[DefaultKey] = DefaultBmp;
+        }
+
+        private static byte[] CreateDefaultIconPng()
+        {
+            using (Bitmap bmp = new Bitmap(32, 32, PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.Clear(Color.Transparent);
+                    using (GraphicsPath gp = RoundedRect(2, 2, 28, 28, 7))
+                    using (LinearGradientBrush br = new LinearGradientBrush(new Point(0, 0), new Point(32, 32), Color.FromArgb(0, 120, 212), Color.FromArgb(0, 180, 160)))
+                    {
+                        g.FillPath(br, gp);
+                    }
+                    using (Pen pen = new Pen(Color.White, 2f))
+                    {
+                        g.DrawRectangle(pen, 10, 10, 12, 12);
+                    }
+                    g.FillRectangle(Brushes.White, 13, 13, 6, 6);
+                }
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    bmp.Save(ms, ImageFormat.Png);
+                    return ms.ToArray();
+                }
+            }
+        }
+
+        private static GraphicsPath RoundedRect(int x, int y, int w, int h, int r)
+        {
+            GraphicsPath path = new GraphicsPath();
+            int d = r * 2;
+            path.AddArc(x, y, d, d, 180, 90);
+            path.AddArc(x + w - d, y, d, d, 270, 90);
+            path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+            path.AddArc(x, y + h - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static string HashKey(string lowerPath)
+        {
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] h = sha.ComputeHash(Encoding.UTF8.GetBytes(lowerPath));
+                StringBuilder sb = new StringBuilder(16);
+                for (int i = 0; i < 8; i++) sb.Append(h[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        public static string ExtractTargetFilePath(string rawCommand)
+        {
+            if (string.IsNullOrWhiteSpace(rawCommand)) return "";
+            string s = Environment.ExpandEnvironmentVariables(rawCommand.Trim());
+            if (s.StartsWith("\"", StringComparison.Ordinal))
+            {
+                int end = s.IndexOf('"', 1);
+                if (end > 1) s = s.Substring(1, end - 1);
+                else s = s.Trim('"');
+                if (File.Exists(s)) return s;
+            }
+            if (File.Exists(s)) return s;
+
+            // Unquoted command with arguments: find first .exe / .lnk / .ico / .bat / .cmd marker
+            string[] exts = new string[] { ".exe", ".lnk", ".ico", ".com" };
+            string lower = s.ToLowerInvariant();
+            for (int i = 0; i < exts.Length; i++)
+            {
+                int idx = lower.IndexOf(exts[i], StringComparison.Ordinal);
+                if (idx >= 0)
+                {
+                    string cand = s.Substring(0, idx + exts[i].Length).Trim('"', ' ');
+                    if (File.Exists(cand)) return cand;
+                    string sysCand = Path.Combine(Environment.SystemDirectory, cand);
+                    if (File.Exists(sysCand)) return sysCand;
+                }
+            }
+
+            // Try bare filename before first space in SystemDirectory
+            int sp = s.IndexOf(' ');
+            string first = sp > 0 ? s.Substring(0, sp) : s;
+            first = first.Trim('"', ' ');
+            if (!string.IsNullOrEmpty(first))
+            {
+                if (File.Exists(first)) return first;
+                string sys1 = Path.Combine(Environment.SystemDirectory, first);
+                if (File.Exists(sys1)) return sys1;
+                string sys2 = Path.Combine(Environment.SystemDirectory, first + ".exe");
+                if (File.Exists(sys2)) return sys2;
+            }
+            return "";
+        }
+
+        public static string RegisterOrGetIconKey(string rawPathOrCommand)
+        {
+            string filePath = ExtractTargetFilePath(rawPathOrCommand);
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return DefaultKey;
+            string key = HashKey(filePath.ToLowerInvariant());
+
+            lock (Sync)
+            {
+                if (PngMap.ContainsKey(key)) return key;
+            }
+
+            byte[] png = null;
+            try
+            {
+                using (Icon ico = Icon.ExtractAssociatedIcon(filePath))
+                {
+                    if (ico != null)
+                    {
+                        using (Bitmap rawBmp = ico.ToBitmap())
+                        using (Bitmap sized = new Bitmap(32, 32, PixelFormat.Format32bppArgb))
+                        {
+                            using (Graphics g = Graphics.FromImage(sized))
+                            {
+                                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                g.SmoothingMode = SmoothingMode.AntiAlias;
+                                g.Clear(Color.Transparent);
+                                g.DrawImage(rawBmp, 0, 0, 32, 32);
+                            }
+                            using (MemoryStream ms = new MemoryStream())
+                            {
+                                sized.Save(ms, ImageFormat.Png);
+                                png = ms.ToArray();
+                            }
+                        }
+                    }
+                }
+            }
+            catch { png = null; }
+
+            if (png == null || png.Length == 0)
+            {
+                lock (Sync) { PngMap[key] = DefaultPng; WpfMap[key] = DefaultBmp; }
+                return DefaultKey;
+            }
+
+            BitmapSource bmp = BytesToFrozenBitmap(png);
+            lock (Sync)
+            {
+                PngMap[key] = png;
+                if (bmp != null) WpfMap[key] = bmp;
+            }
+            return key;
+        }
+
+        public static byte[] GetPngBytes(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return DefaultPng;
+            lock (Sync)
+            {
+                byte[] b;
+                if (PngMap.TryGetValue(key, out b) && b != null) return b;
+                return DefaultPng;
+            }
+        }
+
+        public static BitmapSource GetBitmapSource(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return DefaultBmp;
+            lock (Sync)
+            {
+                BitmapSource b;
+                if (WpfMap.TryGetValue(key, out b) && b != null) return b;
+                return DefaultBmp;
+            }
+        }
+
+        private static BitmapSource BytesToFrozenBitmap(byte[] png)
+        {
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(png))
+                {
+                    BitmapImage bi = new BitmapImage();
+                    bi.BeginInit();
+                    bi.CacheOption = BitmapCacheOption.OnLoad;
+                    bi.StreamSource = ms;
+                    bi.EndInit();
+                    bi.Freeze();
+                    return bi;
+                }
+            }
+            catch { return null; }
         }
     }
 }

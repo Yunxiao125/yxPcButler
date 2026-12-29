@@ -2,7 +2,7 @@
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-$version = "1.0.0"
+$version = "1.1.0"
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $wpf = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF"
 New-Item build\out, build\res_cache, dist -ItemType Directory -Force | Out-Null
@@ -24,7 +24,8 @@ $resArgs = @(
   "/resource:build\icon.ico,icon.ico",
   "/resource:build\logo.png,logo.png",
   "/resource:build\icon-192.png,icon-192.png",
-  "/resource:build\icon-512.png,icon-512.png"
+  "/resource:build\icon-512.png,icon-512.png",
+  "/resource:build\fonts\hp-brush.woff2,hp-brush.woff2"
 )
 
 # GZip-compress embedded fonts

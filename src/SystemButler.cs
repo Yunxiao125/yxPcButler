@@ -19,12 +19,14 @@ namespace YxPcButler
         public double MemMB { get; set; }
         public double CpuPercent { get; set; }
         public bool Protected { get; set; }
+        public string IconKey { get; set; }
 
         public ProcessItemDto()
         {
             Name = "";
             Title = "";
             Category = "后台";
+            IconKey = IconCache.DefaultKey;
         }
     }
 
@@ -36,6 +38,7 @@ namespace YxPcButler
         public string Source { get; set; }
         public bool Enabled { get; set; }
         public bool ReadOnly { get; set; }
+        public string IconKey { get; set; }
 
         public StartupItemDto()
         {
@@ -43,6 +46,7 @@ namespace YxPcButler
             Name = "";
             Command = "";
             Source = "";
+            IconKey = IconCache.DefaultKey;
         }
     }
 
@@ -126,6 +130,7 @@ namespace YxPcButler
             long nowTicks = DateTime.UtcNow.Ticks;
             int cores = Math.Max(1, Environment.ProcessorCount);
 
+            Dictionary<int, string> winTitles = Win32.GetVisibleWindowTitlesByPid();
             Dictionary<int, Tuple<TimeSpan, long>> nextCpu = new Dictionary<int, Tuple<TimeSpan, long>>();
             List<ProcessItemDto> list = new List<ProcessItemDto>();
             Process[] procs = Process.GetProcesses();
@@ -140,30 +145,33 @@ namespace YxPcButler
                     long ws = 0;
                     try { ws = p.WorkingSet64; } catch { }
                     string title = "";
-                    try { title = p.MainWindowTitle ?? ""; } catch { }
-
-                    double cpuPct = 0;
-                    try
-                    {
-                        TimeSpan cpuTime = p.TotalProcessorTime;
-                        lock (_procLock)
-                        {
-                            Tuple<TimeSpan, long> prev;
-                            if (_prevProcCpu.TryGetValue(pid, out prev))
-                            {
-                                double dtMs = (nowTicks - prev.Item2) / 10000.0;
-                                double dcMs = (cpuTime - prev.Item1).TotalMilliseconds;
-                                if (dtMs > 150 && dcMs >= 0)
-                                {
-                                    cpuPct = Math.Min(100.0, Math.Round((dcMs * 100.0) / (dtMs * cores), 1));
-                                }
-                            }
-                        }
-                        nextCpu[pid] = Tuple.Create(cpuTime, nowTicks);
-                    }
-                    catch { }
+                    winTitles.TryGetValue(pid, out title);
+                    if (title == null) title = "";
 
                     bool isProtected = (pid <= 4) || (pid == selfPid) || ProtectedNames.Contains(name);
+                    double cpuPct = 0;
+                    if (!isProtected)
+                    {
+                        try
+                        {
+                            TimeSpan cpuTime = p.TotalProcessorTime;
+                            lock (_procLock)
+                            {
+                                Tuple<TimeSpan, long> prev;
+                                if (_prevProcCpu.TryGetValue(pid, out prev))
+                                {
+                                    double dtMs = (nowTicks - prev.Item2) / 10000.0;
+                                    double dcMs = (cpuTime - prev.Item1).TotalMilliseconds;
+                                    if (dtMs > 150 && dcMs >= 0)
+                                    {
+                                        cpuPct = Math.Min(100.0, Math.Round((dcMs * 100.0) / (dtMs * cores), 1));
+                                    }
+                                }
+                            }
+                            nextCpu[pid] = Tuple.Create(cpuTime, nowTicks);
+                        }
+                        catch { }
+                    }
                     list.Add(new ProcessItemDto
                     {
                         Pid = pid,
@@ -173,6 +181,7 @@ namespace YxPcButler
                         MemMB = Math.Round(ws / (1024.0 * 1024.0), 1),
                         CpuPercent = cpuPct,
                         Protected = isProtected,
+                        IconKey = IconCache.DefaultKey,
                     });
                 }
                 catch { }
@@ -185,6 +194,43 @@ namespace YxPcButler
             lock (_procLock) { _prevProcCpu = nextCpu; }
 
             list.Sort((a, b) => b.MemMB.CompareTo(a.MemMB));
+            // Extract real icons synchronously for foreground apps + top 45 processes by memory (<45ms)
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (i < 45 || list[i].Category == "应用")
+                {
+                    string exePath = Win32.GetProcessExecutablePath(list[i].Pid);
+                    if (!string.IsNullOrEmpty(exePath))
+                        list[i].IconKey = IconCache.RegisterOrGetIconKey(exePath);
+                }
+            }
+            return list;
+        }
+
+        public List<ProcessItemDto> GetProcessesLightCounts()
+        {
+            Dictionary<int, string> winTitles = Win32.GetVisibleWindowTitlesByPid();
+            List<ProcessItemDto> list = new List<ProcessItemDto>();
+            Process[] procs = Process.GetProcesses();
+            for (int i = 0; i < procs.Length; i++)
+            {
+                Process p = procs[i];
+                try
+                {
+                    string title = "";
+                    winTitles.TryGetValue(p.Id, out title);
+                    list.Add(new ProcessItemDto
+                    {
+                        Pid = p.Id,
+                        Category = string.IsNullOrEmpty(title) ? "后台" : "应用",
+                    });
+                }
+                catch { }
+                finally
+                {
+                    try { p.Dispose(); } catch { }
+                }
+            }
             return list;
         }
 
@@ -289,6 +335,7 @@ namespace YxPcButler
                             Source = "用户启动文件夹",
                             Enabled = !disabled,
                             ReadOnly = false,
+                            IconKey = IconCache.RegisterOrGetIconKey(f),
                         });
                     }
                 }
@@ -318,6 +365,7 @@ namespace YxPcButler
                             Source = "系统启动文件夹",
                             Enabled = true,
                             ReadOnly = true,
+                            IconKey = IconCache.RegisterOrGetIconKey(f),
                         });
                     }
                 }
@@ -346,14 +394,16 @@ namespace YxPcButler
                         string n = names[i];
                         if (string.IsNullOrEmpty(n)) continue;
                         object val = key.GetValue(n);
+                        string cmd = val == null ? "" : val.ToString();
                         target.Add(new StartupItemDto
                         {
                             Id = idPrefix + n,
                             Name = n,
-                            Command = val == null ? "" : val.ToString(),
+                            Command = cmd,
                             Source = source,
                             Enabled = enabled,
                             ReadOnly = readOnly,
+                            IconKey = IconCache.RegisterOrGetIconKey(cmd),
                         });
                     }
                 }
