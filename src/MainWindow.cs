@@ -22,7 +22,7 @@ namespace YxPcButler
 {
     public class MainWindow : Window
     {
-        public const string AppVersion = "1.2.2";
+        public const string AppVersion = "1.2.3";
         private const double NormalWidth = 439.0;
         private const double NormalHeight = 604.0;
 
@@ -132,10 +132,17 @@ namespace YxPcButler
         private Button _btnHealthOpt;
 
         // Page 3: 系统保护 (protect)
+        private readonly Border _avBadge = new Border();
+        private readonly TextBlock _avBadgeText = new TextBlock();
+        private readonly TextBlock _avHeadlineText = new TextBlock();
         private readonly TextBlock _defStatusText = new TextBlock();
         private Button _btnDefQuick;
         private Button _btnDefFull;
         private Button _btnDefCancel;
+        private Button _btnOpenThreatUi;
+        private Button _btnOpenSecCenter;
+        private Button _btnOpenActiveAv;
+        private AvProtectionStatusDto _lastAvStatus = new AvProtectionStatusDto();
         private CancellationTokenSource _defCts;
         private readonly CheckBox _popupToggleCheck = new CheckBox();
         private readonly TextBlock _popupStatText = new TextBlock();
@@ -277,7 +284,7 @@ namespace YxPcButler
             _remote.FilesChanged += () => Dispatcher.BeginInvoke(new Action(RefreshTransferList));
             _remote.ClipboardChanged += (item) => Dispatcher.BeginInvoke(new Action(RefreshClipboardHistory));
 
-            EnsureDesktopShortcutOnUpdate();
+            EnsureShortcutsOnUpdate();
 
             SourceInitialized += (s, e) => { if (!_isMaximized) PositionAtBottomRight(0); };
             SizeChanged += (s, e) =>
@@ -351,6 +358,22 @@ namespace YxPcButler
             catch { }
         }
 
+        private void ClampToWorkArea()
+        {
+            if (_isMaximized) return;
+            try
+            {
+                Rect wa = SystemParameters.WorkArea;
+                if (Width > wa.Width) Width = wa.Width;
+                if (Height > wa.Height) Height = wa.Height;
+                if (Left < wa.Left) Left = wa.Left;
+                if (Top < wa.Top) Top = wa.Top;
+                if (Left + Width > wa.Right) Left = Math.Max(wa.Left, wa.Right - Width);
+                if (Top + Height > wa.Bottom) Top = Math.Max(wa.Top, wa.Bottom - Height);
+            }
+            catch { }
+        }
+
         private void SnapIfNearEdge()
         {
             if (_isMaximized) return;
@@ -361,6 +384,7 @@ namespace YxPcButler
                 if (Math.Abs((wa.Bottom - Height) - Top) < 28) Top = wa.Bottom - Height;
                 if (Math.Abs(wa.Left - Left) < 20) Left = wa.Left;
                 if (Math.Abs(wa.Top - Top) < 20) Top = wa.Top;
+                ClampToWorkArea();
             }
             catch { }
         }
@@ -740,7 +764,7 @@ namespace YxPcButler
             }
 
             if (key == "proc") { RefreshProcesses(); RefreshStartupItems(); if (!_appsLoadedOnce) RefreshInstalledApps(); }
-            if (key == "protect") RefreshPopupRulesAndLogs();
+            if (key == "protect") { RefreshPopupRulesAndLogs(); RefreshAvStatus(); }
             if (key == "clean") { if (_junkChecks.Count == 0) RunJunkScan(); PopulateDrivesCombo(); }
             if (key == "tools") RefreshCustomShortcuts();
             if (key == "connect") { RefreshQrAndNetwork(); RefreshDevicesList(); RefreshTransferList(); RefreshClipboardHistory(); }
@@ -1173,11 +1197,11 @@ namespace YxPcButler
             _appsStatText.Text = string.Format("共 {0} 款软件 · 估算占用 {1}", items.Count, FormatUtil.Bytes(totalBytes));
 
             _appsListPanel.Children.Clear();
-            int show = Math.Min(120, items.Count);
+            int show = Math.Min(400, items.Count);
             for (int i = 0; i < show; i++)
             {
                 InstalledAppDto app = items[i];
-                string idCap = app.Id; string nameCap = app.Name; string locCap = app.InstallLocation;
+                string idCap = app.Id; string nameCap = app.Name; string locCap = app.InstallLocation; string scopeCap = app.Scope;
                 Border row = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 6, 4, 6) };
                 row.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
                 DockPanel dp = new DockPanel();
@@ -1195,11 +1219,53 @@ namespace YxPcButler
                 }
                 else
                 {
-                    Button ub = MakeButton("卸载", false, (s, e) =>
+                    Button ub = null;
+                    ub = MakeButton("卸载", false, (s, e) =>
                     {
-                        if (MessageBox.Show("确定启动「" + nameCap + "」官方卸载程序？", "确认卸载应用", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-                        string msg; bool ok = _butler.LaunchUninstall(idCap, out msg); ShowToast(msg);
-                        if (ok) _telemetry.TriggerMetaRefresh();
+                        if (MessageBox.Show("确定卸载「" + nameCap + "」？" + (scopeCap == "商店/MSIX" ? "\n（商店应用将直接从当前账户卸载）" : "\n（将启动官方卸载程序）"), "确认卸载应用", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                        ub.IsEnabled = false;
+                        ub.Content = "卸载中…";
+                        ShowToast("正在卸载「" + nameCap + "」…");
+                        Task.Factory.StartNew(() =>
+                        {
+                            string msg;
+                            bool ok = _butler.LaunchUninstall(idCap, out msg);
+                            return Tuple.Create(ok, msg);
+                        }, TaskCreationOptions.LongRunning).ContinueWith(t =>
+                        {
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                bool ok = t.Status == TaskStatus.RanToCompletion && t.Result != null && t.Result.Item1;
+                                string msg = (t.Status == TaskStatus.RanToCompletion && t.Result != null) ? t.Result.Item2 : "卸载执行异常，请重试。";
+                                ShowToast(msg);
+                                if (ok)
+                                {
+                                    _telemetry.TriggerMetaRefresh();
+                                    if (scopeCap == "商店/MSIX")
+                                    {
+                                        _appsCache.RemoveAll(x => x.Id == idCap);
+                                        _segAppsBtn.Content = string.Format("卸载 ({0})", _appsCache.Count);
+                                        if (_cardInstalledNumRun != null) _cardInstalledNumRun.Text = _appsCache.Count.ToString();
+                                        RenderInstalledApps();
+                                        RefreshInstalledApps();
+                                    }
+                                    else
+                                    {
+                                        ub.IsEnabled = true;
+                                        ub.Content = "卸载";
+                                    }
+                                }
+                                else
+                                {
+                                    ub.IsEnabled = true;
+                                    ub.Content = "卸载";
+                                    if (MessageBox.Show(msg + "\n\n是否打开 Windows「已安装的应用」设置页手动处理？", "卸载提示", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+                                    {
+                                        string dm; ProtectionManager.OpenSystemUri("ms-settings:appsfeatures", out dm);
+                                    }
+                                }
+                            }));
+                        });
                     });
                     ub.Padding = new Thickness(8, 2, 8, 2); ub.FontSize = 10.8; ub.Margin = new Thickness(4, 0, 0, 0); ub.VerticalAlignment = VerticalAlignment.Center;
                     DockPanel.SetDock(ub, Dock.Right); dp.Children.Add(ub);
@@ -1294,26 +1360,63 @@ namespace YxPcButler
             sv.Content = sp; _pages["home"] = sv;
         }
 
-        // ---- PAGE 3: 系统保护 (Defender + 弹窗拦截 + 修复) ----
+        // ---- PAGE 3: 系统保护 (Defender + 主防检测 + 弹窗拦截 + 修复) ----
         private void BuildPageProtect()
         {
             ScrollViewer sv = MakeScrollPage();
             StackPanel sp = new StackPanel();
-            sp.Children.Add(MakePageHeader("系统保护与弹窗拦截", "调用官方 Windows Defender 引擎查杀，拦截第三方广告弹窗"));
+            sp.Children.Add(MakePageHeader("系统保护与弹窗拦截", "检测系统主防与 Defender 状态，拦截第三方广告弹窗"));
 
             Border defCard = MakeCard();
             defCard.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
             StackPanel ds = new StackPanel();
-            TextBlock dt = new TextBlock { Text = "Windows Defender 病毒查杀", FontSize = 13.5, FontWeight = FontWeights.Bold };
-            dt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); ds.Children.Add(dt);
-            _defStatusText.Text = "就绪 · 调用本机微软官方安全引擎"; _defStatusText.FontSize = 11.2; _defStatusText.Margin = new Thickness(0, 3, 0, 8); _defStatusText.TextWrapping = TextWrapping.Wrap;
-            _defStatusText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); ds.Children.Add(_defStatusText);
-            UniformGrid dBtns = new UniformGrid { Columns = 3 };
+
+            DockPanel defHdr = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            _avBadge.CornerRadius = new CornerRadius(10);
+            _avBadge.Padding = new Thickness(8, 2, 8, 2);
+            _avBadge.VerticalAlignment = VerticalAlignment.Center;
+            _avBadge.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+            _avBadgeText.Text = "检测中"; _avBadgeText.FontSize = 10.2; _avBadgeText.FontWeight = FontWeights.Bold;
+            _avBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            _avBadge.Child = _avBadgeText;
+            DockPanel.SetDock(_avBadge, Dock.Right); defHdr.Children.Add(_avBadge);
+
+            TextBlock dt = new TextBlock { Text = "安全引擎与病毒查杀", FontSize = 13.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+            dt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush"); defHdr.Children.Add(dt);
+            ds.Children.Add(defHdr);
+
+            Border avBox = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(9, 7, 9, 7), Margin = new Thickness(0, 0, 0, 8) };
+            avBox.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
+            avBox.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            StackPanel avs = new StackPanel();
+            _avHeadlineText.Text = "正在检测系统安全引擎…"; _avHeadlineText.FontSize = 11.8; _avHeadlineText.FontWeight = FontWeights.Bold; _avHeadlineText.TextWrapping = TextWrapping.Wrap;
+            _avHeadlineText.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush"); avs.Children.Add(_avHeadlineText);
+            _defStatusText.Text = "就绪 · 准备调用 Windows Defender 或跳转安全中心"; _defStatusText.FontSize = 10.8; _defStatusText.Margin = new Thickness(0, 3, 0, 0); _defStatusText.TextWrapping = TextWrapping.Wrap;
+            _defStatusText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush"); avs.Children.Add(_defStatusText);
+            avBox.Child = avs; ds.Children.Add(avBox);
+
+            UniformGrid dBtns = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 6) };
             _btnDefQuick = MakePrimaryButton("快速查杀", (s, e) => RunDefenderScan(false)); _btnDefQuick.Margin = new Thickness(0, 0, 4, 0);
             _btnDefFull = MakeButton("全盘查杀", false, (s, e) => RunDefenderScan(true)); _btnDefFull.Margin = new Thickness(2, 0, 2, 0);
             _btnDefCancel = MakeButton("取消", false, (s, e) => { if (_defCts != null) _defCts.Cancel(); }); _btnDefCancel.IsEnabled = false; _btnDefCancel.Margin = new Thickness(4, 0, 0, 0);
             dBtns.Children.Add(_btnDefQuick); dBtns.Children.Add(_btnDefFull); dBtns.Children.Add(_btnDefCancel);
             ds.Children.Add(dBtns);
+
+            // Direct one-click guidance bar for Windows Security / Threat Protection / Active AV
+            UniformGrid guideBtns = new UniformGrid { Columns = 3 };
+            _btnOpenThreatUi = MakeButton("威胁防护页", false, (s, e) => { string m; ProtectionManager.OpenSystemUri("windowsdefender://threat", out m); ShowToast(m); });
+            _btnOpenThreatUi.FontSize = 10.8; _btnOpenThreatUi.Padding = new Thickness(4, 5, 4, 5); _btnOpenThreatUi.Margin = new Thickness(0, 0, 3, 0);
+            _btnOpenThreatUi.ToolTip = "直达 Windows 安全中心「病毒和威胁防护」（可开启定期扫描）";
+
+            _btnOpenSecCenter = MakeButton("安全中心", false, (s, e) => { string m; ProtectionManager.OpenSystemUri("windowsdefender://", out m); ShowToast(m); });
+            _btnOpenSecCenter.FontSize = 10.8; _btnOpenSecCenter.Padding = new Thickness(4, 5, 4, 5); _btnOpenSecCenter.Margin = new Thickness(2, 0, 2, 0);
+
+            _btnOpenActiveAv = MakeButton("刷新引擎", false, (s, e) => OnActiveAvBtnClick());
+            _btnOpenActiveAv.FontSize = 10.8; _btnOpenActiveAv.Padding = new Thickness(4, 5, 4, 5); _btnOpenActiveAv.Margin = new Thickness(3, 0, 0, 0);
+
+            guideBtns.Children.Add(_btnOpenThreatUi); guideBtns.Children.Add(_btnOpenSecCenter); guideBtns.Children.Add(_btnOpenActiveAv);
+            ds.Children.Add(guideBtns);
+
             defCard.Child = ds; sp.Children.Add(defCard);
 
             Border popCard = MakeCard();
@@ -1380,12 +1483,76 @@ namespace YxPcButler
             sv.Content = sp; _pages["protect"] = sv;
         }
 
+        private void RefreshAvStatus()
+        {
+            Task.Factory.StartNew(() => _protection.QueryAvProtectionStatus()).ContinueWith(t =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (t.Status == TaskStatus.RanToCompletion && t.Result != null)
+                        ApplyAvStatusToUi(t.Result, false);
+                }));
+            });
+        }
+
+        private void ApplyAvStatusToUi(AvProtectionStatusDto st, bool keepStatusText)
+        {
+            if (st == null) return;
+            _lastAvStatus = st;
+            _avBadgeText.Text = st.BadgeText;
+            _avHeadlineText.Text = st.Headline;
+            if (!keepStatusText && !string.IsNullOrEmpty(st.Guidance))
+                _defStatusText.Text = st.Guidance;
+
+            if (st.PolicyBlocked || !st.DefenderRunning)
+            {
+                _avBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
+                _btnOpenThreatUi.SetResourceReference(Button.BorderBrushProperty, "BorderStrongBrush");
+                _btnOpenThreatUi.SetResourceReference(Button.ForegroundProperty, "AccentBrush");
+            }
+            else
+            {
+                _avBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "GoodBrush");
+                _btnOpenThreatUi.SetResourceReference(Button.BorderBrushProperty, "BorderBrush");
+                _btnOpenThreatUi.SetResourceReference(Button.ForegroundProperty, "TextStrongBrush");
+            }
+
+            if (st.TakeoverByThirdParty && !string.IsNullOrEmpty(st.ActiveAvExe) && File.Exists(st.ActiveAvExe))
+            {
+                string shortName = st.ActiveAvName.Length > 6 ? "启动主防" : st.ActiveAvName;
+                _btnOpenActiveAv.Content = shortName;
+                _btnOpenActiveAv.ToolTip = "打开当前主防：" + st.ActiveAvName;
+            }
+            else
+            {
+                _btnOpenActiveAv.Content = "刷新状态";
+                _btnOpenActiveAv.ToolTip = "重新检测 WinDefend 与安全中心状态";
+            }
+        }
+
+        private void OnActiveAvBtnClick()
+        {
+            if (_lastAvStatus != null && _lastAvStatus.TakeoverByThirdParty &&
+                !string.IsNullOrEmpty(_lastAvStatus.ActiveAvExe) && File.Exists(_lastAvStatus.ActiveAvExe))
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(_lastAvStatus.ActiveAvExe) { UseShellExecute = true });
+                    ShowToast("已启动主防：" + _lastAvStatus.ActiveAvName);
+                    return;
+                }
+                catch { }
+            }
+            RefreshAvStatus();
+            ShowToast("已重新检测安全引擎状态");
+        }
+
         private void RunDefenderScan(bool full)
         {
             if (_defCts != null) _defCts.Cancel();
             _defCts = new CancellationTokenSource();
             _btnDefQuick.IsEnabled = false; _btnDefFull.IsEnabled = false; _btnDefCancel.IsEnabled = true;
-            _defStatusText.Text = full ? "正在执行全盘病毒查杀（可能需要数分钟）…" : "正在执行 Defender 快速查杀…";
+            _defStatusText.Text = full ? "正在检查安全引擎并启动全盘查杀…" : "正在检查安全引擎并启动快速查杀…";
             _protection.RunDefenderScanAsync(full, _defCts.Token).ContinueWith(t =>
             {
                 Dispatcher.BeginInvoke(new Action(() =>
@@ -1394,6 +1561,7 @@ namespace YxPcButler
                     if (t.Status == TaskStatus.RanToCompletion && t.Result != null)
                     {
                         _defStatusText.Text = t.Result.Summary;
+                        ApplyAvStatusToUi(_protection.QueryAvProtectionStatus(), true);
                         ShowToast(t.Result.Summary);
                     }
                 }));
@@ -2563,7 +2731,7 @@ namespace YxPcButler
         {
             _cfg.TrayHidden = hidden; ConfigStore.Save(_cfg); _tray.Visible = !hidden;
             if (_restoreTrayBtn != null) _restoreTrayBtn.Visibility = hidden ? Visibility.Visible : Visibility.Collapsed;
-            ShowToast(hidden ? "已隐藏托盘图标，双击桌面快捷方式重开。" : "已恢复托盘图标。");
+            ShowToast(hidden ? "已隐藏托盘图标，请从桌面或开始菜单重新打开。" : "已恢复托盘图标。");
         }
 
         private void QuitApp()
@@ -2610,29 +2778,71 @@ namespace YxPcButler
             catch { }
         }
 
-        private void EnsureDesktopShortcutOnUpdate()
+        private static void CreateLnk(string lnkPath, string exe)
+        {
+            Type wsType = Type.GetTypeFromProgID("WScript.Shell");
+            if (wsType == null) return;
+            object ws = Activator.CreateInstance(wsType);
+            object sc = wsType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, ws, new object[] { lnkPath });
+            sc.GetType().InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { exe });
+            sc.GetType().InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { System.IO.Path.GetDirectoryName(exe) });
+            sc.GetType().InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { exe + ",0" });
+            sc.GetType().InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "云霄电脑管家 v" + AppVersion });
+            sc.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+        }
+
+        private void EnsureShortcutsOnUpdate()
         {
             if (_cfg.ShortcutVersion == AppVersion) return;
             try
             {
-                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 string exe = Process.GetCurrentProcess().MainModule.FileName;
-                if (!string.IsNullOrEmpty(desktop) && File.Exists(exe))
+                if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return;
+
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if (!string.IsNullOrEmpty(desktop))
                 {
-                    string lnk = System.IO.Path.Combine(desktop, "yxPcButler.lnk");
-                    Type wsType = Type.GetTypeFromProgID("WScript.Shell");
-                    if (wsType != null)
-                    {
-                        object ws = Activator.CreateInstance(wsType);
-                        object sc = wsType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, ws, new object[] { lnk });
-                        sc.GetType().InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { exe });
-                        sc.GetType().InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { System.IO.Path.GetDirectoryName(exe) });
-                        sc.GetType().InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { exe + ",0" });
-                        sc.GetType().InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "云霄电脑管家 v" + AppVersion });
-                        sc.GetType().InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
-                    }
-                    _cfg.ShortcutVersion = AppVersion; ConfigStore.Save(_cfg);
+                    string oldLnk = System.IO.Path.Combine(desktop, "yxPcButler.lnk");
+                    if (File.Exists(oldLnk)) { try { File.Delete(oldLnk); } catch { } }
+                    CreateLnk(System.IO.Path.Combine(desktop, "云霄电脑管家.lnk"), exe);
                 }
+
+                string smPrograms = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+                if (!string.IsNullOrEmpty(smPrograms))
+                {
+                    Directory.CreateDirectory(smPrograms);
+                    string smLnk = System.IO.Path.Combine(smPrograms, "云霄电脑管家.lnk");
+                    CreateLnk(smLnk, exe);
+
+                    // Best-effort Pin to Start if permitted by Windows Shell
+                    try
+                    {
+                        Type shType = Type.GetTypeFromProgID("Shell.Application");
+                        if (shType != null)
+                        {
+                            object sh = Activator.CreateInstance(shType);
+                            object folder = shType.InvokeMember("NameSpace", BindingFlags.InvokeMethod, null, sh, new object[] { smPrograms });
+                            object item = folder.GetType().InvokeMember("ParseName", BindingFlags.InvokeMethod, null, folder, new object[] { "云霄电脑管家.lnk" });
+                            object verbs = item.GetType().InvokeMember("Verbs", BindingFlags.InvokeMethod, null, item, null);
+                            foreach (object v in (System.Collections.IEnumerable)verbs)
+                            {
+                                string vn = Convert.ToString(v.GetType().InvokeMember("Name", BindingFlags.GetProperty, null, v, null) ?? "");
+                                if (vn.IndexOf("固定到“开始”", StringComparison.Ordinal) >= 0 || vn.IndexOf("Pin to Start", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    try { v.GetType().InvokeMember("DoIt", BindingFlags.InvokeMethod, null, v, null); } catch { }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                if (_butler.GetOwnAutostart() || _cfg.Autostart)
+                {
+                    _butler.SetOwnAutostart(true);
+                    _cfg.Autostart = true;
+                }
+                _cfg.ShortcutVersion = AppVersion; ConfigStore.Save(_cfg);
             }
             catch { }
         }

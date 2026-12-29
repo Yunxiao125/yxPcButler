@@ -851,7 +851,7 @@ function renderApps() {
   let arr = appsCache.filter((a) => !kw || (a.Name + " " + a.Publisher).toLowerCase().includes(kw));
   if (sort === "name") arr.sort((a, b) => a.Name.localeCompare(b.Name));
   else arr.sort((a, b) => (b.SizeBytes || 0) - (a.SizeBytes || 0));
-  document.getElementById("appsList").innerHTML = arr.slice(0, 80).map((a) => {
+  document.getElementById("appsList").innerHTML = arr.slice(0, 300).map((a) => {
     const ico = "/api/icon.png?key=" + encodeURIComponent(a.IconKey || "default_sys") + "&token=" + encodeURIComponent(token);
     return '<div class="list-row"><img class="app-ico" src="' + ico + '" loading="lazy">' +
       '<div class="row-main"><div class="row-title">' + esc(a.Name) + '</div><div class="row-desc">' + esc(a.Version || "") + (a.Publisher ? " · " + esc(a.Publisher) : "") + '</div></div>' +
@@ -860,9 +860,11 @@ function renderApps() {
   }).join("") || '<div class="sub">无匹配应用</div>';
 }
 function askUninstall(id, name) {
-  showConfirm("卸载应用", "确定在电脑上启动「" + name + "」官方卸载程序？", async () => {
+  showConfirm("卸载应用", "确定在电脑上卸载「" + name + "」？", async () => {
+    toast("正在卸载「" + name + "」…");
     const j = await api("/api/apps/uninstall", { json: { id: id } });
-    toast(j.message || "已发送卸载请求");
+    toast(j.message || "已完成");
+    if (j.ok) loadApps();
   });
 }
 let dupGroupsCache = [];

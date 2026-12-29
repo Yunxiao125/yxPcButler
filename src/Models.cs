@@ -117,6 +117,30 @@ namespace YxPcButler
             }
         }
 
+        private static bool IsDirWritable(string dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return false;
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".yx_write_" + Guid.NewGuid().ToString("N") + ".tmp");
+                File.WriteAllText(probe, "1");
+                File.Delete(probe);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static string ResolveWritableTransferDir(string preferred)
+        {
+            if (IsDirWritable(preferred)) return preferred;
+            string def = DefaultTransferDir;
+            if (IsDirWritable(def)) return def;
+            string fallback = Path.Combine(DirPath, "transfers");
+            try { Directory.CreateDirectory(fallback); } catch { }
+            return fallback;
+        }
+
         public static string GeneratePin()
         {
             byte[] buf = new byte[4];
@@ -183,9 +207,8 @@ namespace YxPcButler
                 if (string.IsNullOrEmpty(cfg.Theme)) cfg.Theme = "holywhite";
                 if (string.IsNullOrEmpty(cfg.FontKey)) cfg.FontKey = "brush";
                 if (cfg.PairedDevices == null) cfg.PairedDevices = new List<PairedDevice>();
-                if (string.IsNullOrEmpty(cfg.TransferDir)) cfg.TransferDir = DefaultTransferDir;
+                cfg.TransferDir = ResolveWritableTransferDir(cfg.TransferDir);
                 try { Directory.CreateDirectory(DirPath); } catch { }
-                try { Directory.CreateDirectory(cfg.TransferDir); } catch { }
                 SaveInternal(cfg);
                 return cfg;
             }
@@ -454,22 +477,22 @@ namespace YxPcButler
 
         public static FontFamily BuildFontFamily(string fontKey)
         {
-            if (fontKey == "song") return new FontFamily("SimSun, NSimSun, Microsoft YaHei");
+            if (fontKey == "song") return new FontFamily("SimSun, NSimSun, Microsoft YaHei, Segoe UI");
 
             string en = EnsureFontDir("en", "hp-en.ttf") + "#Cinzel Mixed";
             if (fontKey == "magic")
             {
                 string cn = EnsureFontDir("magic", "hp-cn.ttf") + "#哈利波特魔幻宋云霄体";
-                return new FontFamily(en + ", " + cn + ", Microsoft YaHei");
+                return new FontFamily(en + ", " + cn + ", Microsoft YaHei, Segoe UI, SimSun");
             }
             if (fontKey == "xiaowei")
             {
                 string xw = EnsureFontDir("xiaowei", "hp-xiaowei.ttf") + "#ZCOOL XiaoWei";
-                return new FontFamily(en + ", " + xw + ", Microsoft YaHei");
+                return new FontFamily(en + ", " + xw + ", Microsoft YaHei, Segoe UI, SimSun");
             }
             // default: brush (马善政毛笔)
             string br = EnsureFontDir("brush", "hp-brush.ttf") + "#Ma Shan Zheng";
-            return new FontFamily(en + ", " + br + ", Microsoft YaHei");
+            return new FontFamily(en + ", " + br + ", Microsoft YaHei, Segoe UI, SimSun");
         }
 
         public static FontFamily BuildDisplayEnFont()

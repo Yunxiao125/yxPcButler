@@ -130,8 +130,8 @@ def main():
     # Ping
     c, b, _ = http_req(base + "/api/ping")
     pj = json.loads(b)
-    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.2", f"Bad ping: {pj}"
-    print("[OK] /api/ping v1.2.2 OK")
+    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.3", f"Bad ping: {pj}"
+    print("[OK] /api/ping v1.2.3 OK")
 
     # Auth enforcement
     c, _, _ = http_req(base + "/api/telemetry")
@@ -183,15 +183,19 @@ def main():
     c, b, _ = http_req(base + "/api/apps", headers=auth_hdr)
     apps = json.loads(b)["apps"]
     assert c == 200 and len(apps) > 0, "Installed apps list should not be empty!"
+    msix_apps = [a for a in apps if a.get("Scope") == "商店/MSIX"]
+    has_sys_app = any("xboxgamecallableui" in a.get("Name", "").lower() for a in msix_apps)
+    assert len(msix_apps) > 0 and not has_sys_app, f"Bad Store/MSIX list: count={len(msix_apps)}, has_sys_app={has_sys_app}"
     c, b, _ = http_req(base + "/api/apps/uninstall", "POST", json.dumps({"id": "nonexistent_id_e2e"}).encode(),
                        dict(auth_hdr, **{"Content-Type": "application/json"}))
     assert c == 200 and json.loads(b)["ok"] is False, "Invalid uninstall id should be safely rejected!"
-    print(f"[OK] Processes ({len(procs)}, top GPU: {top_gpu['Name']} {top_gpu.get('GpuPercent',0)}%), real icon PNG ({sample_key}, {len(ico_bytes)}B), Startup ({len(st_items)}, disabled sorted last), Installed Apps ({len(apps)})")
+    print(f"[OK] Processes ({len(procs)}, top GPU: {top_gpu['Name']} {top_gpu.get('GpuPercent',0)}%), real icon PNG ({sample_key}, {len(ico_bytes)}B), Startup ({len(st_items)}, disabled sorted last), Installed Apps ({len(apps)}, Store/MSIX={len(msix_apps)})")
 
     # Module 2.5: Protection status + Toolbox DNS flush + Duplicate file scanner
     c, b, _ = http_req(base + "/api/protection/status", headers=auth_hdr)
     ps = json.loads(b)
-    assert c == 200 and ps["ok"] is True and "popupBlockEnabled" in ps
+    assert c == 200 and ps["ok"] is True and "popupBlockEnabled" in ps and "avStatus" in ps
+    print(f"[OK] Protection status: AV={ps['avStatus'].get('ActiveAvName')} ({ps['avStatus'].get('BadgeText')})")
     c, b, _ = http_req(base + "/api/tools/run", "POST", json.dumps({"tool": "dns_flush"}).encode(),
                        dict(auth_hdr, **{"Content-Type": "application/json"}))
     assert c == 200 and json.loads(b)["ok"] is True, f"dns_flush failed: {b}"

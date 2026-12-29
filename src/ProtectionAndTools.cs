@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Management;
+using System.ServiceProcess;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,10 +24,34 @@ using Forms = System.Windows.Forms;
 
 namespace YxPcButler
 {
+    public class AvProtectionStatusDto
+    {
+        public bool DefenderRunning { get; set; }
+        public bool TakeoverByThirdParty { get; set; }
+        public bool MpCmdRunFound { get; set; }
+        public bool PolicyBlocked { get; set; }
+        public string ActiveAvName { get; set; }
+        public string ActiveAvExe { get; set; }
+        public string BadgeText { get; set; }
+        public string Headline { get; set; }
+        public string Guidance { get; set; }
+
+        public AvProtectionStatusDto()
+        {
+            ActiveAvName = "";
+            ActiveAvExe = "";
+            BadgeText = "检测中";
+            Headline = "正在检测安全引擎状态…";
+            Guidance = "";
+        }
+    }
+
     public class DefenderScanResultDto
     {
         public bool Ok { get; set; }
         public bool ThreatsFound { get; set; }
+        public bool BlockedOrStopped { get; set; }
+        public bool PolicyBlocked { get; set; }
         public string Summary { get; set; }
         public string OutputSnippet { get; set; }
 
@@ -59,6 +86,8 @@ namespace YxPcButler
         private System.Threading.Timer _popupTimer;
         private int _blockedCount;
         private bool _isScanningDefender;
+        private bool _policyBlockedLastScan;
+        private AvProtectionStatusDto _cachedAvStatus = new AvProtectionStatusDto();
 
         private static readonly string[] BuiltinPopupProcSignatures = new string[]
         {
@@ -82,6 +111,7 @@ namespace YxPcButler
         public ProtectionManager(AppConfig cfg)
         {
             _cfg = cfg;
+            Task.Factory.StartNew(() => { try { QueryAvProtectionStatus(); } catch { } });
         }
 
         public void StartPopupMonitor()
@@ -196,9 +226,7 @@ namespace YxPcButler
 
         public static string FindMpCmdRun()
         {
-            string pf = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Windows Defender\MpCmdRun.exe");
-            if (File.Exists(pf)) return pf;
-
+            // Prefer updated Platform folder binary over legacy ProgramFiles stub
             try
             {
                 string platRoot = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Microsoft\Windows Defender\Platform");
@@ -214,7 +242,95 @@ namespace YxPcButler
                 }
             }
             catch { }
+
+            string pf = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Windows Defender\MpCmdRun.exe");
+            if (File.Exists(pf)) return pf;
             return "";
+        }
+
+        public AvProtectionStatusDto QueryAvProtectionStatus()
+        {
+            AvProtectionStatusDto st = new AvProtectionStatusDto();
+            st.MpCmdRunFound = !string.IsNullOrEmpty(FindMpCmdRun());
+            st.PolicyBlocked = _policyBlockedLastScan;
+
+            try
+            {
+                using (ServiceController sc = new ServiceController("WinDefend"))
+                {
+                    st.DefenderRunning = (sc.Status == ServiceControllerStatus.Running);
+                }
+            }
+            catch { st.DefenderRunning = false; }
+
+            string thirdName = "";
+            string thirdExe = "";
+            try
+            {
+                EnumerationOptions opts = new EnumerationOptions { Timeout = TimeSpan.FromSeconds(2), ReturnImmediately = true };
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(@"\\.\root\SecurityCenter2", "SELECT displayName, productState, pathToSignedProductExe FROM AntivirusProduct", opts))
+                using (ManagementObjectCollection results = searcher.Get())
+                {
+                    foreach (ManagementObject obj in results)
+                    {
+                        string name = Convert.ToString(obj["displayName"] ?? "").Trim();
+                        string exe = Convert.ToString(obj["pathToSignedProductExe"] ?? "").Trim();
+                        uint state = 0;
+                        try { state = Convert.ToUInt32(obj["productState"]); } catch { }
+                        bool enabled = (state & 0x1000u) != 0u;
+                        if (string.IsNullOrEmpty(name)) continue;
+                        if (name.IndexOf("Defender", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                        if (enabled || string.IsNullOrEmpty(thirdName))
+                        {
+                            thirdName = name;
+                            if (!string.IsNullOrEmpty(exe) && !exe.EndsWith("://", StringComparison.Ordinal))
+                                thirdExe = exe;
+                            if (enabled) break;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            st.ActiveAvName = !string.IsNullOrEmpty(thirdName) ? thirdName : "Windows Defender";
+            st.ActiveAvExe = thirdExe;
+            st.TakeoverByThirdParty = (!st.DefenderRunning && !string.IsNullOrEmpty(thirdName));
+
+            if (_policyBlockedLastScan)
+            {
+                st.BadgeText = "策略受限";
+                st.Headline = st.TakeoverByThirdParty
+                    ? string.Format("主防：{0} · CLI 引擎受 Device Guard 限制", st.ActiveAvName)
+                    : "MpCmdRun.exe 已被系统策略 (Device Guard) 阻止";
+                st.Guidance = "当前系统策略禁止调用命令行 MpCmdRun.exe；请点击下方「威胁防护页」在安全中心查看防护或开启定期扫描"
+                    + (st.TakeoverByThirdParty ? string.Format("，或直接使用「{0}」查杀。", st.ActiveAvName) : "。");
+            }
+            else if (st.TakeoverByThirdParty)
+            {
+                st.BadgeText = "第三方接管";
+                st.Headline = string.Format("主防：{0}（已启用） · WinDefend 已停用", st.ActiveAvName);
+                st.Guidance = string.Format("检测到「{0}」已接管系统杀毒，Windows Defender 服务已暂停；可点击「威胁防护页」开启定期扫描，或直接启动主防查杀。", st.ActiveAvName);
+            }
+            else if (!st.DefenderRunning)
+            {
+                st.BadgeText = "服务未运行";
+                st.Headline = "Windows Defender 服务 (WinDefend) 当前未运行";
+                st.Guidance = "实时防护可能已关闭或由安全策略接管，请点击下方「威胁防护页」或「Windows 安全中心」恢复实时防护。";
+            }
+            else
+            {
+                st.BadgeText = "引擎就绪";
+                st.Headline = "Windows Defender 实时防护运行中";
+                st.Guidance = "可直接使用下方快速/全盘查杀，或一键打开 Windows 安全中心管理隔离区。";
+            }
+
+            _cachedAvStatus = st;
+            return st;
+        }
+
+        public AvProtectionStatusDto GetCachedAvStatus()
+        {
+            return _cachedAvStatus;
         }
 
         public Task<DefenderScanResultDto> RunDefenderScanAsync(bool fullScan, CancellationToken ct)
@@ -222,11 +338,24 @@ namespace YxPcButler
             return Task.Factory.StartNew<DefenderScanResultDto>(() =>
             {
                 DefenderScanResultDto res = new DefenderScanResultDto();
+                AvProtectionStatusDto av = QueryAvProtectionStatus();
+
+                if (!av.DefenderRunning)
+                {
+                    res.Ok = false;
+                    res.BlockedOrStopped = true;
+                    res.Summary = av.TakeoverByThirdParty
+                        ? string.Format("WinDefend 已停用（由「{0}」接管主防）。请点下方「威胁防护页」开启定期扫描，或使用「{0}」查杀。", av.ActiveAvName)
+                        : "Windows Defender 服务 (WinDefend) 当前未运行，请点击下方「威胁防护页」或「Windows 安全中心」检查启用状态。";
+                    return res;
+                }
+
                 string exe = FindMpCmdRun();
                 if (string.IsNullOrEmpty(exe))
                 {
                     res.Ok = false;
-                    res.Summary = "未检测到 Windows Defender 命令行组件 (MpCmdRun.exe)，可点击打开安全中心。";
+                    res.BlockedOrStopped = true;
+                    res.Summary = "未检测到 Windows Defender 命令行组件 (MpCmdRun.exe)，请点击下方「威胁防护页」手动扫描。";
                     return res;
                 }
 
@@ -272,19 +401,37 @@ namespace YxPcButler
                         {
                             res.Ok = true;
                             res.ThreatsFound = true;
-                            res.Summary = "检测到潜在威胁！请立即打开 Windows 安全中心处理。";
+                            res.Summary = "检测到潜在威胁！请立即打开「威胁防护页」处理隔离项。";
                         }
                         else
                         {
                             res.Ok = false;
-                            res.Summary = "查杀返回代码 " + p.ExitCode + "，可尝试打开 Windows 安全中心手动扫描。";
+                            res.Summary = "查杀返回代码 " + p.ExitCode + "，可点击下方「威胁防护页」在安全中心手动扫描。";
                         }
+                    }
+                }
+                catch (Win32Exception wex)
+                {
+                    string msgLower = (wex.Message ?? "").ToLowerInvariant();
+                    bool isPolicy = (wex.NativeErrorCode == 4551) || msgLower.Contains("device guard") || msgLower.Contains("阻止") || msgLower.Contains("blocked");
+                    res.Ok = false;
+                    res.BlockedOrStopped = true;
+                    res.PolicyBlocked = isPolicy;
+                    if (isPolicy)
+                    {
+                        _policyBlockedLastScan = true;
+                        res.Summary = "系统安全策略 (Device Guard) 已阻止 MpCmdRun.exe 启动；请点击下方「威胁防护页」在安全中心开启定期扫描或查看当前主防。";
+                    }
+                    else
+                    {
+                        res.Summary = "查杀启动失败 (" + wex.NativeErrorCode + "): " + wex.Message + " · 可点下方「威胁防护页」手动处理。";
                     }
                 }
                 catch (Exception ex)
                 {
                     res.Ok = false;
-                    res.Summary = "查杀启动失败: " + ex.Message;
+                    res.BlockedOrStopped = true;
+                    res.Summary = "查杀启动失败: " + ex.Message + " · 可点击下方「威胁防护页」处理。";
                 }
                 finally { _isScanningDefender = false; }
                 return res;
@@ -373,6 +520,26 @@ namespace YxPcButler
             return killed;
         }
 
+        private static bool HasAppxPackagePrefix(string prefix)
+        {
+            if (string.IsNullOrEmpty(prefix)) return false;
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages", false))
+                {
+                    if (k == null) return false;
+                    string[] names = k.GetSubKeyNames();
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        if (names[i].StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
         public static bool RunBuiltinTool(string toolId, out string message)
         {
             string id = (toolId ?? "").Trim().ToLowerInvariant();
@@ -392,10 +559,11 @@ namespace YxPcButler
                         return false;
                     case "fix_snip":
                         int n = CleanupHungSnippingTools();
-                        TryLaunch("explorer.exe", @"shell:AppsFolder\Microsoft.ScreenSketch_8wekyb3d8bbwe!App");
+                        if (HasAppxPackagePrefix("Microsoft.ScreenSketch_"))
+                            TryLaunch("explorer.exe", @"shell:AppsFolder\Microsoft.ScreenSketch_8wekyb3d8bbwe!App");
                         message = n > 0
                             ? string.Format("已清理 {0} 个卡死的截图进程，Win+Shift+S 已恢复！", n)
-                            : "已重新唤醒截图组件（未发现卡死进程）。";
+                            : "已重新检查截图组件（未发现卡死进程）。";
                         return true;
                     case "calc":
                         if (TryLaunch(System.IO.Path.Combine(Environment.SystemDirectory, "calc.exe"), "") || TryLaunch("calc.exe", ""))
@@ -410,7 +578,7 @@ namespace YxPcButler
                             string sysNp = System.IO.Path.Combine(Environment.SystemDirectory, "notepad.exe");
                             string aliasNp = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\notepad.exe");
                             if ((File.Exists(sysNp) && TryLaunch(sysNp, "")) ||
-                                TryLaunch("explorer.exe", @"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App") ||
+                                (HasAppxPackagePrefix("Microsoft.WindowsNotepad_") && TryLaunch("explorer.exe", @"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App")) ||
                                 (File.Exists(aliasNp) && TryLaunch(aliasNp, "")) ||
                                 TryLaunch("notepad.exe", ""))
                             {
@@ -424,9 +592,9 @@ namespace YxPcButler
                         {
                             string aliasPaint = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\mspaint.exe");
                             string sysPaint = System.IO.Path.Combine(Environment.SystemDirectory, "mspaint.exe");
-                            if (TryLaunch("explorer.exe", @"shell:AppsFolder\Microsoft.Paint_8wekyb3d8bbwe!App") ||
+                            if ((File.Exists(sysPaint) && TryLaunch(sysPaint, "")) ||
+                                (HasAppxPackagePrefix("Microsoft.Paint_") && TryLaunch("explorer.exe", @"shell:AppsFolder\Microsoft.Paint_8wekyb3d8bbwe!App")) ||
                                 (File.Exists(aliasPaint) && TryLaunch(aliasPaint, "")) ||
-                                (File.Exists(sysPaint) && TryLaunch(sysPaint, "")) ||
                                 TryLaunch("mspaint.exe", ""))
                             {
                                 message = "已打开画图工具。";
@@ -866,6 +1034,7 @@ namespace YxPcButler
             System.Drawing.Rectangle bounds = (opt.Region.Width >= 16 && opt.Region.Height >= 16)
                 ? opt.Region
                 : Forms.Screen.PrimaryScreen.Bounds;
+            if (bounds.Width < 16 || bounds.Height < 16) { _recording = false; return; }
             int dstW = bounds.Width;
             int dstH = bounds.Height;
             if (opt.MaxWidth > 0 && dstW > opt.MaxWidth)
@@ -1064,7 +1233,7 @@ namespace YxPcButler
         public FloatingWidgetWindow(MainWindow mainWin)
         {
             _mainWin = mainWin;
-            Width = 152;
+            Width = 156;
             Height = 56;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;

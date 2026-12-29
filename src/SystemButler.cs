@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
 using Microsoft.VisualBasic.FileIO;
 using Microsoft.Win32;
 
@@ -167,9 +169,18 @@ namespace YxPcButler
     public class SystemButler
     {
         private const string HkcuRunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string HkcuRunOncePath = @"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+        private const string HkcuRunWowPath = @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
         private const string HkcuDisabledPath = @"Software\yxPcButler\DisabledStartup";
+        private const string HkcuApprovedRun = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+        private const string HkcuApprovedFolder = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
         private const string HklmRunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string HklmRunWowPath = @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
+        private const string HklmApprovedRun = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+        private const string HklmApprovedRun32 = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32";
+        private const string HklmApprovedFolder = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
+        private const string AppModelRepoPath = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+        private const string AppModelStartupPath = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
         private const string OwnRunName = "yxPcButler";
 
         private static readonly HashSet<string> ProtectedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -370,12 +381,15 @@ namespace YxPcButler
         {
             List<StartupItemDto> list = new List<StartupItemDto>();
 
-            // User Enabled
-            ReadRegistryStartup(Registry.CurrentUser, HkcuRunPath, "hkcu:", "当前用户注册表", true, false, list);
-            // User Disabled backup
-            ReadRegistryStartup(Registry.CurrentUser, HkcuDisabledPath, "hkcu:", "当前用户注册表", false, false, list);
+            // User Run + StartupApproved state sync (Windows Task Manager parity)
+            ReadRegistryStartup(Registry.CurrentUser, HkcuRunPath, HkcuApprovedRun, "hkcu:", "当前用户注册表", false, list);
+            ReadRegistryStartup(Registry.CurrentUser, HkcuRunWowPath, HkcuApprovedRun, "hkcuwow:", "当前用户注册表(32位)", false, list);
+            ReadRegistryStartup(Registry.CurrentUser, HkcuRunOncePath, null, "hkcuonce:", "单次启动项(RunOnce)", true, list);
+            // Legacy yxPcButler disabled backup
+            ReadRegistryStartupForced(Registry.CurrentUser, HkcuDisabledPath, "hkcudis:", "当前用户注册表", false, false, list);
 
-            // User Startup folder
+            // User Startup folder + StartupApproved sync
+            Dictionary<string, bool> folderApproved = ReadStartupApprovedMap(Registry.CurrentUser, HkcuApprovedFolder);
             try
             {
                 string userFolder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
@@ -387,15 +401,18 @@ namespace YxPcButler
                         string f = files[i];
                         string fn = Path.GetFileName(f);
                         if (string.Equals(fn, "desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
-                        bool disabled = fn.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
-                        string display = disabled ? fn.Substring(0, fn.Length - ".disabled".Length) : fn;
+                        bool fileDisabled = fn.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
+                        string rawFn = fileDisabled ? fn.Substring(0, fn.Length - ".disabled".Length) : fn;
+                        bool tmEnabled = true;
+                        bool mapped;
+                        if (folderApproved.TryGetValue(rawFn, out mapped)) tmEnabled = mapped;
                         list.Add(new StartupItemDto
                         {
                             Id = "ufolder:" + fn,
-                            Name = Path.GetFileNameWithoutExtension(display),
+                            Name = Path.GetFileNameWithoutExtension(rawFn),
                             Command = f,
                             Source = "用户启动文件夹",
-                            Enabled = !disabled,
+                            Enabled = (!fileDisabled && tmEnabled),
                             ReadOnly = false,
                             IconKey = IconCache.RegisterOrGetIconKey(f),
                         });
@@ -404,10 +421,17 @@ namespace YxPcButler
             }
             catch { }
 
-            // System HKLM (read-only unless elevated)
-            ReadRegistryStartup(Registry.LocalMachine, HklmRunPath, "hklm:", "系统级注册表", true, true, list);
-            ReadRegistryStartup(Registry.LocalMachine, HklmRunWowPath, "hklm32:", "系统级注册表(32位)", true, true, list);
+            // Microsoft Store / MSIX AppX Startup Tasks (e.g. ChatGPT, AMD, Power Automate, Terminal)
+            ReadMsixStartupTasks(list);
 
+            // Scheduled Tasks with Logon/Boot triggers (non-Microsoft)
+            ReadScheduledStartupTasks(list);
+
+            // System HKLM + StartupApproved sync
+            ReadRegistryStartup(Registry.LocalMachine, HklmRunPath, HklmApprovedRun, "hklm:", "系统级注册表", true, list);
+            ReadRegistryStartup(Registry.LocalMachine, HklmRunWowPath, HklmApprovedRun32, "hklm32:", "系统级注册表(32位)", true, list);
+
+            Dictionary<string, bool> commonApproved = ReadStartupApprovedMap(Registry.LocalMachine, HklmApprovedFolder);
             try
             {
                 string commonFolder = Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup);
@@ -419,13 +443,16 @@ namespace YxPcButler
                         string f = files[i];
                         string fn = Path.GetFileName(f);
                         if (string.Equals(fn, "desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
+                        bool tmEnabled = true;
+                        bool mapped;
+                        if (commonApproved.TryGetValue(fn, out mapped)) tmEnabled = mapped;
                         list.Add(new StartupItemDto
                         {
                             Id = "cfolder:" + fn,
                             Name = Path.GetFileNameWithoutExtension(fn),
                             Command = f,
                             Source = "系统启动文件夹",
-                            Enabled = true,
+                            Enabled = tmEnabled,
                             ReadOnly = true,
                             IconKey = IconCache.RegisterOrGetIconKey(f),
                         });
@@ -446,7 +473,86 @@ namespace YxPcButler
             return list;
         }
 
-        private static void ReadRegistryStartup(RegistryKey hive, string subPath, string idPrefix, string source, bool enabled, bool readOnly, List<StartupItemDto> target)
+        private static Dictionary<string, bool> ReadStartupApprovedMap(RegistryKey hive, string subPath)
+        {
+            Dictionary<string, bool> map = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(subPath)) return map;
+            try
+            {
+                using (RegistryKey key = hive.OpenSubKey(subPath, false))
+                {
+                    if (key == null) return map;
+                    string[] names = key.GetValueNames();
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        byte[] data = key.GetValue(names[i]) as byte[];
+                        if (data != null && data.Length > 0)
+                        {
+                            // Windows Task Manager convention: even byte0 (0x02/0x06) = Enabled, odd byte0 (0x01/0x03/0x05) = Disabled
+                            map[names[i]] = (data[0] & 1) == 0;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return map;
+        }
+
+        private static void WriteStartupApprovedState(RegistryKey hive, string subPath, string valueName, bool enable)
+        {
+            try
+            {
+                using (RegistryKey key = hive.CreateSubKey(subPath))
+                {
+                    if (key == null) return;
+                    byte[] data = new byte[12];
+                    data[0] = (byte)(enable ? 0x02 : 0x03);
+                    if (!enable)
+                    {
+                        byte[] ft = BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc());
+                        Array.Copy(ft, 0, data, 4, 8);
+                    }
+                    key.SetValue(valueName, data, RegistryValueKind.Binary);
+                }
+            }
+            catch { }
+        }
+
+        private static void ReadRegistryStartup(RegistryKey hive, string subPath, string approvedPath, string idPrefix, string source, bool readOnly, List<StartupItemDto> target)
+        {
+            Dictionary<string, bool> approved = approvedPath != null ? ReadStartupApprovedMap(hive, approvedPath) : new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using (RegistryKey key = hive.OpenSubKey(subPath, false))
+                {
+                    if (key == null) return;
+                    string[] names = key.GetValueNames();
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        string n = names[i];
+                        if (string.IsNullOrEmpty(n)) continue;
+                        object val = key.GetValue(n);
+                        string cmd = val == null ? "" : val.ToString();
+                        bool enabled = true;
+                        bool mapped;
+                        if (approved.TryGetValue(n, out mapped)) enabled = mapped;
+                        target.Add(new StartupItemDto
+                        {
+                            Id = idPrefix + n,
+                            Name = n,
+                            Command = cmd,
+                            Source = source,
+                            Enabled = enabled,
+                            ReadOnly = readOnly,
+                            IconKey = IconCache.RegisterOrGetIconKey(cmd),
+                        });
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void ReadRegistryStartupForced(RegistryKey hive, string subPath, string idPrefix, string source, bool enabled, bool readOnly, List<StartupItemDto> target)
         {
             try
             {
@@ -476,6 +582,282 @@ namespace YxPcButler
             catch { }
         }
 
+        private class AppxMeta
+        {
+            public string PackageId;
+            public string FamilyName;
+            public string DisplayName;
+            public string Publisher;
+            public string Version;
+            public string RootFolder;
+            public string LogoPath;
+            public string ExePath;
+        }
+
+        private static Dictionary<string, AppxMeta> BuildAppxMetaByFamily()
+        {
+            Dictionary<string, AppxMeta> map = new Dictionary<string, AppxMeta>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using (RegistryKey repo = Registry.CurrentUser.OpenSubKey(AppModelRepoPath, false))
+                {
+                    if (repo == null) return map;
+                    string[] pkgIds = repo.GetSubKeyNames();
+                    for (int i = 0; i < pkgIds.Length; i++)
+                    {
+                        string pkgId = pkgIds[i];
+                        try
+                        {
+                            using (RegistryKey pk = repo.OpenSubKey(pkgId, false))
+                            {
+                                if (pk == null) continue;
+                                string rootFolder = Convert.ToString(pk.GetValue("PackageRootFolder") ?? "").Trim();
+                                if (string.IsNullOrEmpty(rootFolder)) continue;
+                                int u1 = pkgId.IndexOf('_');
+                                int uLast = pkgId.LastIndexOf('_');
+                                if (u1 <= 0 || uLast <= u1) continue;
+                                string pkgName = pkgId.Substring(0, u1);
+                                string pubHash = pkgId.Substring(uLast + 1);
+                                string family = pkgName + "_" + pubHash;
+                                string ver = "";
+                                string[] parts = pkgId.Split('_');
+                                if (parts.Length >= 2) ver = parts[1];
+
+                                string disp = Convert.ToString(pk.GetValue("DisplayName") ?? "").Trim();
+                                if (disp.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    string loc = Win32.ResolveIndirectString("@{" + pkgId + "?" + disp + "}");
+                                    if (!string.IsNullOrEmpty(loc)) disp = loc;
+                                }
+
+                                string pub = "";
+                                string relLogo = "";
+                                string exe = "";
+                                bool hasApp = false;
+                                string manifestPath = Path.Combine(rootFolder, "AppxManifest.xml");
+                                if (File.Exists(manifestPath))
+                                {
+                                    try
+                                    {
+                                        XmlDocument doc = new XmlDocument();
+                                        doc.Load(manifestPath);
+                                        XmlNode propNode = doc.SelectSingleNode("//*[local-name()='Properties']");
+                                        if (propNode != null)
+                                        {
+                                            XmlNode dn = propNode.SelectSingleNode("*[local-name()='DisplayName']");
+                                            if (dn != null && (string.IsNullOrEmpty(disp) || disp.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase)))
+                                            {
+                                                string d2 = (dn.InnerText ?? "").Trim();
+                                                if (d2.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase))
+                                                {
+                                                    string loc2 = Win32.ResolveIndirectString("@{" + pkgId + "?" + d2 + "}");
+                                                    if (!string.IsNullOrEmpty(loc2)) d2 = loc2;
+                                                }
+                                                if (!string.IsNullOrEmpty(d2) && !d2.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase)) disp = d2;
+                                            }
+                                            XmlNode pd = propNode.SelectSingleNode("*[local-name()='PublisherDisplayName']");
+                                            if (pd != null) pub = (pd.InnerText ?? "").Trim();
+                                            XmlNode lg = propNode.SelectSingleNode("*[local-name()='Logo']");
+                                            if (lg != null) relLogo = (lg.InnerText ?? "").Trim();
+                                            XmlNode fw = propNode.SelectSingleNode("*[local-name()='Framework']");
+                                            if (fw != null && string.Equals(fw.InnerText.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+                                                continue;
+                                        }
+                                        XmlNode appNode = doc.SelectSingleNode("//*[local-name()='Applications']/*[local-name()='Application']");
+                                        if (appNode != null)
+                                        {
+                                            hasApp = true;
+                                            if (appNode.Attributes["Executable"] != null)
+                                                exe = appNode.Attributes["Executable"].Value;
+                                            XmlNode ve = appNode.SelectSingleNode("*[local-name()='VisualElements']");
+                                            if (ve != null && ve.Attributes != null)
+                                            {
+                                                if (string.IsNullOrEmpty(disp) || disp.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase))
+                                                {
+                                                    XmlAttribute vd = ve.Attributes["DisplayName"];
+                                                    if (vd != null && !string.IsNullOrEmpty(vd.Value))
+                                                    {
+                                                        string d3 = vd.Value.Trim();
+                                                        if (d3.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase))
+                                                        {
+                                                            string loc3 = Win32.ResolveIndirectString("@{" + pkgId + "?" + d3 + "}");
+                                                            if (!string.IsNullOrEmpty(loc3)) d3 = loc3;
+                                                        }
+                                                        if (!d3.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase)) disp = d3;
+                                                    }
+                                                }
+                                                XmlAttribute s44 = ve.Attributes["Square44x44Logo"];
+                                                if (s44 != null && !string.IsNullOrEmpty(s44.Value)) relLogo = s44.Value;
+                                            }
+                                        }
+                                    }
+                                    catch { }
+                                }
+                                if (!hasApp) continue;
+                                if (string.IsNullOrEmpty(disp) || disp.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase))
+                                    disp = pkgName;
+
+                                string logoFile = IconCache.ResolveAppxLogoPath(rootFolder, relLogo);
+                                string exeFull = !string.IsNullOrEmpty(exe) ? Path.Combine(rootFolder, exe.Replace('/', '\\')) : "";
+                                map[family] = new AppxMeta
+                                {
+                                    PackageId = pkgId,
+                                    FamilyName = family,
+                                    DisplayName = disp,
+                                    Publisher = pub,
+                                    Version = ver,
+                                    RootFolder = rootFolder,
+                                    LogoPath = logoFile,
+                                    ExePath = File.Exists(exeFull) ? exeFull : "",
+                                };
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return map;
+        }
+
+        private static void ReadMsixStartupTasks(List<StartupItemDto> target)
+        {
+            Dictionary<string, AppxMeta> appxMap = BuildAppxMetaByFamily();
+            try
+            {
+                using (RegistryKey saRoot = Registry.CurrentUser.OpenSubKey(AppModelStartupPath, false))
+                {
+                    if (saRoot == null) return;
+                    string[] families = saRoot.GetSubKeyNames();
+                    for (int i = 0; i < families.Length; i++)
+                    {
+                        string fam = families[i];
+                        try
+                        {
+                            using (RegistryKey fk = saRoot.OpenSubKey(fam, false))
+                            {
+                                if (fk == null) continue;
+                                string[] taskIds = fk.GetSubKeyNames();
+                                for (int j = 0; j < taskIds.Length; j++)
+                                {
+                                    string tid = taskIds[j];
+                                    using (RegistryKey tk = fk.OpenSubKey(tid, false))
+                                    {
+                                        if (tk == null) continue;
+                                        object stObj = tk.GetValue("State");
+                                        if (stObj == null) continue;
+                                        int state = 0;
+                                        try { state = Convert.ToInt32(stObj); } catch { continue; }
+                                        bool enabled = (state == 2 || state == 4);
+
+                                        AppxMeta meta;
+                                        appxMap.TryGetValue(fam, out meta);
+                                        string dispName = meta != null ? meta.DisplayName : fam;
+                                        string iconPath = meta != null ? (!string.IsNullOrEmpty(meta.LogoPath) ? meta.LogoPath : meta.ExePath) : "";
+                                        string cmdDesc = meta != null ? (!string.IsNullOrEmpty(meta.ExePath) ? meta.ExePath : meta.RootFolder) : fam;
+
+                                        target.Add(new StartupItemDto
+                                        {
+                                            Id = "msix:" + fam + "|" + tid,
+                                            Name = dispName,
+                                            Command = cmdDesc,
+                                            Source = "商店应用自启(MSIX)",
+                                            Enabled = enabled,
+                                            ReadOnly = false,
+                                            IconKey = !string.IsNullOrEmpty(iconPath) ? IconCache.RegisterOrGetIconKey(iconPath) : IconCache.DefaultKey,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static void ReadScheduledStartupTasks(List<StartupItemDto> target)
+        {
+            try
+            {
+                Type t = Type.GetTypeFromProgID("Schedule.Service");
+                if (t == null) return;
+                object svc = Activator.CreateInstance(t);
+                t.InvokeMember("Connect", BindingFlags.InvokeMethod, null, svc, null);
+                object root = t.InvokeMember("GetFolder", BindingFlags.InvokeMethod, null, svc, new object[] { "\\" });
+                WalkScheduledFolder(root, target);
+            }
+            catch { }
+        }
+
+        private static void WalkScheduledFolder(object folder, List<StartupItemDto> target)
+        {
+            if (folder == null) return;
+            try
+            {
+                Type ft = folder.GetType();
+                string fPath = Convert.ToString(ft.InvokeMember("Path", BindingFlags.GetProperty, null, folder, null) ?? "");
+                if (fPath.StartsWith(@"\Microsoft", StringComparison.OrdinalIgnoreCase)) return;
+
+                object tasks = ft.InvokeMember("GetTasks", BindingFlags.InvokeMethod, null, folder, new object[] { 1 });
+                foreach (object task in (System.Collections.IEnumerable)tasks)
+                {
+                    try
+                    {
+                        Type tt = task.GetType();
+                        string tPath = Convert.ToString(tt.InvokeMember("Path", BindingFlags.GetProperty, null, task, null) ?? "");
+                        if (tPath.StartsWith(@"\Microsoft", StringComparison.OrdinalIgnoreCase)) continue;
+                        string tName = Convert.ToString(tt.InvokeMember("Name", BindingFlags.GetProperty, null, task, null) ?? "");
+                        bool enabled = Convert.ToBoolean(tt.InvokeMember("Enabled", BindingFlags.GetProperty, null, task, null));
+                        object def = tt.InvokeMember("Definition", BindingFlags.GetProperty, null, task, null);
+                        if (def == null) continue;
+                        Type dt = def.GetType();
+
+                        object trigs = dt.InvokeMember("Triggers", BindingFlags.GetProperty, null, def, null);
+                        bool hasLogonOrBoot = false;
+                        foreach (object tr in (System.Collections.IEnumerable)trigs)
+                        {
+                            int trigType = Convert.ToInt32(tr.GetType().InvokeMember("Type", BindingFlags.GetProperty, null, tr, null));
+                            if (trigType == 8 || trigType == 9) { hasLogonOrBoot = true; break; }
+                        }
+                        if (!hasLogonOrBoot) continue;
+
+                        string cmd = "";
+                        object acts = dt.InvokeMember("Actions", BindingFlags.GetProperty, null, def, null);
+                        foreach (object a in (System.Collections.IEnumerable)acts)
+                        {
+                            try
+                            {
+                                string ap = Convert.ToString(a.GetType().InvokeMember("Path", BindingFlags.GetProperty, null, a, null) ?? "");
+                                if (!string.IsNullOrEmpty(ap)) { cmd = ap; break; }
+                            }
+                            catch { }
+                        }
+
+                        target.Add(new StartupItemDto
+                        {
+                            Id = "task:" + tPath,
+                            Name = tName,
+                            Command = string.IsNullOrEmpty(cmd) ? tPath : cmd,
+                            Source = "计划任务(登录/开机)",
+                            Enabled = enabled,
+                            ReadOnly = false,
+                            IconKey = IconCache.RegisterOrGetIconKey(cmd),
+                        });
+                    }
+                    catch { }
+                }
+
+                object subs = ft.InvokeMember("GetFolders", BindingFlags.InvokeMethod, null, folder, new object[] { 0 });
+                foreach (object sf in (System.Collections.IEnumerable)subs)
+                {
+                    WalkScheduledFolder(sf, target);
+                }
+            }
+            catch { }
+        }
+
         public bool ToggleStartupItem(string id, bool enable, out string message)
         {
             message = "";
@@ -484,31 +866,97 @@ namespace YxPcButler
                 message = "无效的启动项标识。";
                 return false;
             }
-            if (id.StartsWith("hkcu:", StringComparison.Ordinal))
+            if (id.StartsWith("hkcu:", StringComparison.Ordinal) || id.StartsWith("hkcuwow:", StringComparison.Ordinal))
             {
-                string name = id.Substring("hkcu:".Length);
+                bool isWow = id.StartsWith("hkcuwow:", StringComparison.Ordinal);
+                string name = id.Substring(isWow ? "hkcuwow:".Length : "hkcu:".Length);
+                string runPath = isWow ? HkcuRunWowPath : HkcuRunPath;
                 try
                 {
-                    string srcPath = enable ? HkcuDisabledPath : HkcuRunPath;
-                    string dstPath = enable ? HkcuRunPath : HkcuDisabledPath;
-                    using (RegistryKey src = Registry.CurrentUser.CreateSubKey(srcPath))
-                    using (RegistryKey dst = Registry.CurrentUser.CreateSubKey(dstPath))
+                    using (RegistryKey rk = Registry.CurrentUser.OpenSubKey(runPath, false))
+                    {
+                        if (rk != null && rk.GetValue(name) != null)
+                        {
+                            // Sync via Windows Task Manager StartupApproved mechanism
+                            WriteStartupApprovedState(Registry.CurrentUser, HkcuApprovedRun, name, enable);
+                            message = string.Format("已{0}启动项「{1}」（与任务管理器同步）。", enable ? "启用" : "禁用", name);
+                            return true;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    message = "切换失败: " + ex.Message;
+                    return false;
+                }
+            }
+            if (id.StartsWith("hkcudis:", StringComparison.Ordinal))
+            {
+                string name = id.Substring("hkcudis:".Length);
+                try
+                {
+                    using (RegistryKey src = Registry.CurrentUser.CreateSubKey(HkcuDisabledPath))
+                    using (RegistryKey dst = Registry.CurrentUser.CreateSubKey(HkcuRunPath))
                     {
                         object val = src.GetValue(name);
-                        if (val == null)
+                        if (val != null && enable)
                         {
-                            message = "启动项状态已变更，请刷新列表。";
-                            return false;
+                            dst.SetValue(name, val);
+                            src.DeleteValue(name, false);
+                            WriteStartupApprovedState(Registry.CurrentUser, HkcuApprovedRun, name, true);
                         }
-                        dst.SetValue(name, val);
-                        src.DeleteValue(name, false);
                     }
-                    message = string.Format("已{0}启动项「{1}」。", enable ? "启用" : "禁用", name);
+                    message = string.Format("已启用启动项「{0}」。", name);
                     return true;
                 }
                 catch (Exception ex)
                 {
                     message = "切换失败: " + ex.Message;
+                    return false;
+                }
+            }
+            if (id.StartsWith("msix:", StringComparison.Ordinal))
+            {
+                string rest = id.Substring("msix:".Length);
+                int sep = rest.IndexOf('|');
+                if (sep > 0)
+                {
+                    string fam = rest.Substring(0, sep);
+                    string tid = rest.Substring(sep + 1);
+                    try
+                    {
+                        using (RegistryKey tk = Registry.CurrentUser.CreateSubKey(AppModelStartupPath + "\\" + fam + "\\" + tid))
+                        {
+                            tk.SetValue("State", enable ? 2 : 1, RegistryValueKind.DWord);
+                            tk.SetValue("UserEnabledStartupOnce", enable ? 1 : 0, RegistryValueKind.DWord);
+                        }
+                        message = string.Format("已{0}商店应用自启。", enable ? "启用" : "禁用");
+                        return true;
+                    }
+                    catch (Exception ex)
+                    {
+                        message = "切换失败: " + ex.Message;
+                        return false;
+                    }
+                }
+            }
+            if (id.StartsWith("task:", StringComparison.Ordinal))
+            {
+                string taskPath = id.Substring("task:".Length);
+                try
+                {
+                    Type t = Type.GetTypeFromProgID("Schedule.Service");
+                    object svc = Activator.CreateInstance(t);
+                    t.InvokeMember("Connect", BindingFlags.InvokeMethod, null, svc, null);
+                    object root = t.InvokeMember("GetFolder", BindingFlags.InvokeMethod, null, svc, new object[] { "\\" });
+                    object task = root.GetType().InvokeMember("GetTask", BindingFlags.InvokeMethod, null, root, new object[] { taskPath });
+                    task.GetType().InvokeMember("Enabled", BindingFlags.SetProperty, null, task, new object[] { enable });
+                    message = string.Format("已{0}计划任务「{1}」。", enable ? "启用" : "禁用", Path.GetFileName(taskPath));
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    message = "该计划任务受系统权限保护，请在任务计划程序中修改: " + ex.Message;
                     return false;
                 }
             }
@@ -525,16 +973,15 @@ namespace YxPcButler
                         return false;
                     }
                     bool isDisabled = fn.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase);
-                    string newFn = enable
-                        ? (isDisabled ? fn.Substring(0, fn.Length - ".disabled".Length) : fn)
-                        : (isDisabled ? fn : (fn + ".disabled"));
-                    string dstPath = Path.Combine(folder, newFn);
-                    if (!string.Equals(curPath, dstPath, StringComparison.OrdinalIgnoreCase))
+                    string rawFn = isDisabled ? fn.Substring(0, fn.Length - ".disabled".Length) : fn;
+                    if (isDisabled && enable)
                     {
+                        string dstPath = Path.Combine(folder, rawFn);
                         if (File.Exists(dstPath)) File.Delete(dstPath);
                         File.Move(curPath, dstPath);
                     }
-                    message = string.Format("已{0}启动文件夹项「{1}」。", enable ? "启用" : "禁用", newFn);
+                    WriteStartupApprovedState(Registry.CurrentUser, HkcuApprovedFolder, rawFn, enable);
+                    message = string.Format("已{0}启动文件夹项「{1}」。", enable ? "启用" : "禁用", rawFn);
                     return true;
                 }
                 catch (Exception ex)
@@ -543,7 +990,7 @@ namespace YxPcButler
                     return false;
                 }
             }
-            message = "系统级启动项为只读保护状态，如需修改请以管理员身份运行注册表或任务管理器。";
+            message = "系统级启动项为只读保护状态，如需修改请以管理员身份运行任务管理器。";
             return false;
         }
 
@@ -960,6 +1407,7 @@ namespace YxPcButler
             ReadUninstallHive(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", "系统安装", seenNames, list, nextCmds, nextSelf);
             ReadUninstallHive(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", "系统安装(32位)", seenNames, list, nextCmds, nextSelf);
             ReadUninstallHive(Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", "当前用户", seenNames, list, nextCmds, nextSelf);
+            ReadStoreAppxApps(seenNames, list, nextCmds);
 
             lock (_uninstallLock)
             {
@@ -976,6 +1424,95 @@ namespace YxPcButler
                 return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
             });
             return list;
+        }
+
+        private static void ReadStoreAppxApps(
+            HashSet<string> seenNames,
+            List<InstalledAppDto> target,
+            Dictionary<string, string> cmdCache)
+        {
+            Dictionary<string, AppxMeta> byFamily = BuildAppxMetaByFamily();
+            string[] skipPkgSubstr = new string[]
+            {
+                ".vclibs", ".ui.xaml", "net.native", "windowsappruntime", "directx",
+                "languageexperiencepack", "winget.source", "advertising.xaml",
+                "storepurchaseapp", "engagement", "webpimageextension", "heifimageextension",
+                "vp9videoextensions", "hevcvideoextension", "av1videoextension", "rawimageextension",
+                "mpeg2videoextension", "webmediaextensions", "store.shell", "appinstaller",
+                "desktopappinstaller", "xaml", "services.store"
+            };
+
+            foreach (KeyValuePair<string, AppxMeta> kv in byFamily)
+            {
+                AppxMeta m = kv.Value;
+                if (string.IsNullOrEmpty(m.DisplayName)) continue;
+                string rootLower = (m.RootFolder ?? "").ToLowerInvariant();
+                if (rootLower.Contains(@"\windows\systemapps") || rootLower.Contains(@"\windows\immersivecontrolpanel"))
+                    continue;
+                string pidLower = m.PackageId.ToLowerInvariant();
+                bool skip = false;
+                for (int i = 0; i < skipPkgSubstr.Length; i++)
+                {
+                    if (pidLower.Contains(skipPkgSubstr[i])) { skip = true; break; }
+                }
+                if (skip) continue;
+
+                string norm = m.DisplayName.ToLowerInvariant();
+                if (seenNames.Contains(norm)) continue;
+                seenNames.Add(norm);
+
+                string id = ComputeShortSha256("appx|" + m.PackageId);
+                string iconKey = IconCache.DefaultKey;
+                if (!string.IsNullOrEmpty(m.LogoPath)) iconKey = IconCache.RegisterOrGetIconKey(m.LogoPath);
+                if (iconKey == IconCache.DefaultKey && !string.IsNullOrEmpty(m.ExePath)) iconKey = IconCache.RegisterOrGetIconKey(m.ExePath);
+
+                long sz = EstimateFolderSizeCapped(m.RootFolder, 900);
+                string installDate = "";
+                try { installDate = Directory.GetCreationTime(m.RootFolder).ToString("yyyy-MM-dd"); } catch { }
+
+                cmdCache[id] = "appx:" + m.PackageId + "|" + m.FamilyName;
+                target.Add(new InstalledAppDto
+                {
+                    Id = id,
+                    Name = m.DisplayName,
+                    Publisher = m.Publisher,
+                    Version = m.Version,
+                    InstallDate = installDate,
+                    SizeBytes = sz,
+                    InstallLocation = m.RootFolder,
+                    Scope = "商店/MSIX",
+                    IconKey = iconKey,
+                    IsSelf = false,
+                });
+            }
+        }
+
+        private static long EstimateFolderSizeCapped(string rootDir, int maxFiles)
+        {
+            if (string.IsNullOrEmpty(rootDir) || !Directory.Exists(rootDir)) return 0;
+            long total = 0;
+            int seen = 0;
+            Stack<string> st = new Stack<string>();
+            st.Push(rootDir);
+            while (st.Count > 0 && seen < maxFiles)
+            {
+                string cur = st.Pop();
+                try
+                {
+                    DirectoryInfo di = new DirectoryInfo(cur);
+                    if ((di.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    FileInfo[] files = di.GetFiles();
+                    for (int i = 0; i < files.Length && seen < maxFiles; i++)
+                    {
+                        seen++;
+                        total += files[i].Length;
+                    }
+                    DirectoryInfo[] subs = di.GetDirectories();
+                    for (int i = 0; i < subs.Length; i++) st.Push(subs[i].FullName);
+                }
+                catch { }
+            }
+            return total;
         }
 
         private static void ReadUninstallHive(
@@ -1117,6 +1654,67 @@ namespace YxPcButler
 
             try
             {
+                if (rawCmd.StartsWith("appx:", StringComparison.Ordinal))
+                {
+                    string payload = rawCmd.Substring("appx:".Length);
+                    string pkgFullName = payload;
+                    string famName = "";
+                    int bar = payload.IndexOf('|');
+                    if (bar > 0)
+                    {
+                        pkgFullName = payload.Substring(0, bar);
+                        famName = payload.Substring(bar + 1);
+                    }
+                    string qFull = pkgFullName.Replace("'", "''");
+                    string qFam = famName.Replace("'", "''");
+                    string script =
+                        "$ErrorActionPreference='Stop';\n" +
+                        "$p = Get-AppxPackage -Package '" + qFull + "' -ErrorAction SilentlyContinue;\n" +
+                        "if (-not $p -and '" + qFam + "' -ne '') { $p = Get-AppxPackage | Where-Object { $_.PackageFamilyName -eq '" + qFam + "' } | Select-Object -First 1 }\n" +
+                        "if (-not $p) { Write-Output 'ALREADY_REMOVED'; exit 0 }\n" +
+                        "if ($p.NonRemovable) { [Console]::Error.WriteLine('系统受保护组件 (NonRemovable)，Windows 不允许卸载。'); exit 2 }\n" +
+                        "Remove-AppxPackage -Package $p.PackageFullName -ErrorAction Stop;\n" +
+                        "Write-Output 'REMOVED_OK';\n";
+                    string encCmd = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+
+                    string psExe = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+                    if (!File.Exists(psExe)) psExe = "powershell.exe";
+                    ProcessStartInfo apsi = new ProcessStartInfo(psExe,
+                        "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + encCmd)
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                    };
+                    using (Process ps = Process.Start(apsi))
+                    {
+                        string stdout = ps.StandardOutput.ReadToEnd();
+                        string stderr = ps.StandardError.ReadToEnd();
+                        if (!ps.WaitForExit(60000))
+                        {
+                            try { ps.Kill(); } catch { }
+                            message = "商店应用卸载超时，请关闭该应用后重试或前往系统「已安装的应用」。";
+                            return false;
+                        }
+                        if (ps.ExitCode == 0)
+                        {
+                            if ((stdout ?? "").IndexOf("ALREADY_REMOVED", StringComparison.Ordinal) >= 0)
+                            {
+                                message = "该商店应用此前已卸载或未注册，已同步刷新列表。";
+                                return true;
+                            }
+                            message = "商店应用卸载完成！";
+                            return true;
+                        }
+                        string err = (stderr ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+                        if (err.Length > 150) err = err.Substring(0, 150) + "…";
+                        message = string.IsNullOrEmpty(err)
+                            ? ("卸载失败（退出码 " + ps.ExitCode + "），请先退出应用或前往系统设置卸载。")
+                            : ("卸载失败：" + err);
+                        return false;
+                    }
+                }
                 string fileName;
                 string arguments;
                 SplitCommandLine(rawCmd, out fileName, out arguments);
@@ -1124,6 +1722,11 @@ namespace YxPcButler
                 if (fileName.IndexOf("msiexec", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     arguments = System.Text.RegularExpressions.Regex.Replace(arguments, @"(?i)(^|\s)/i(\s|\{)", "$1/X$2");
+                }
+                else if (fileName.IndexOf('\\') >= 0 && !File.Exists(fileName))
+                {
+                    message = "卸载程序文件不存在，可能已被移动或卸载，请打开系统设置确认。";
+                    return false;
                 }
                 ProcessStartInfo psi = new ProcessStartInfo(fileName, arguments) { UseShellExecute = true };
                 Process.Start(psi);

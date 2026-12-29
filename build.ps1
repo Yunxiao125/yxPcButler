@@ -2,7 +2,7 @@
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-$version = "1.2.2"
+$version = "1.2.3"
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $wpf = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF"
 New-Item build\out, build\res_cache, dist -ItemType Directory -Force | Out-Null
@@ -76,6 +76,9 @@ $sources = @(
   "/r:System.Drawing.dll" `
   "/r:System.Windows.Forms.dll" `
   "/r:System.Web.Extensions.dll" `
+  "/r:System.Xml.dll" `
+  "/r:System.Management.dll" `
+  "/r:System.ServiceProcess.dll" `
   "/r:Microsoft.VisualBasic.dll" `
   @sources
 
@@ -84,23 +87,46 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $portablePath = "dist\yxPcButler $version.exe"
 Copy-Item "build\out\yxPcButler.exe" $portablePath -Force
 
-# Update Desktop shortcut
+# Update Desktop & Start Menu shortcuts (and best-effort Pin to Start)
 try {
+  $fullPortable = (Resolve-Path $portablePath).Path
+  $ws = New-Object -ComObject WScript.Shell
   $desktopDir = [Environment]::GetFolderPath("Desktop")
   if ($desktopDir -and (Test-Path $desktopDir)) {
-    $fullPortable = (Resolve-Path $portablePath).Path
-    $lnkPath = Join-Path $desktopDir "yxPcButler.lnk"
-    $ws = New-Object -ComObject WScript.Shell
-    $sc = $ws.CreateShortcut($lnkPath)
-    $sc.TargetPath = $fullPortable
-    $sc.WorkingDirectory = Split-Path -Parent $fullPortable
-    $sc.IconLocation = "$fullPortable,0"
-    $sc.Description = "云霄电脑管家 v$version"
-    $sc.Save()
-    Write-Host "Updated Desktop shortcut -> $fullPortable"
+    $oldDeskLnk = Join-Path $desktopDir "yxPcButler.lnk"
+    if (Test-Path $oldDeskLnk) { Remove-Item $oldDeskLnk -Force -ErrorAction SilentlyContinue }
+    $deskLnk = Join-Path $desktopDir "云霄电脑管家.lnk"
+    $scD = $ws.CreateShortcut($deskLnk)
+    $scD.TargetPath = $fullPortable
+    $scD.WorkingDirectory = Split-Path -Parent $fullPortable
+    $scD.IconLocation = "$fullPortable,0"
+    $scD.Description = "云霄电脑管家 v$version"
+    $scD.Save()
+    Write-Host "Updated Desktop shortcut -> $deskLnk"
+  }
+  $smPrograms = [Environment]::GetFolderPath("Programs")
+  if ($smPrograms -and (Test-Path $smPrograms)) {
+    $lnkPath = Join-Path $smPrograms "云霄电脑管家.lnk"
+    $scS = $ws.CreateShortcut($lnkPath)
+    $scS.TargetPath = $fullPortable
+    $scS.WorkingDirectory = Split-Path -Parent $fullPortable
+    $scS.IconLocation = "$fullPortable,0"
+    $scS.Description = "云霄电脑管家 v$version"
+    $scS.Save()
+    Write-Host "Updated Start Menu entry -> $lnkPath"
+    try {
+      $sh = New-Object -ComObject Shell.Application
+      $it = $sh.NameSpace($smPrograms).ParseName("云霄电脑管家.lnk")
+      foreach ($v in $it.Verbs()) {
+        if ($v.Name -match "开始|Pin to Start") {
+          try { $v.DoIt() } catch { }
+          break
+        }
+      }
+    } catch { }
   }
 } catch {
-  Write-Warning "Failed to update Desktop shortcut: $_"
+  Write-Warning "Failed to update shortcuts: $_"
 }
 
 # Build NSIS Setup Installer if available

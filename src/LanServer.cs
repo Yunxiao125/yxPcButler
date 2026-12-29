@@ -467,7 +467,7 @@ namespace YxPcButler
                         {
                             { "ok", true },
                             { "app", "yxPcButler" },
-                            { "version", "1.2.2" },
+                            { "version", "1.2.3" },
                             { "hostname", Environment.MachineName },
                             { "port", Port },
                         });
@@ -517,7 +517,7 @@ namespace YxPcButler
                         { "ok", true },
                         { "token", tok },
                         { "hostname", Environment.MachineName },
-                        { "version", "1.2.2" },
+                        { "version", "1.2.3" },
                     });
                     return;
                 }
@@ -721,6 +721,7 @@ namespace YxPcButler
                     { "popupBlockEnabled", _cfg.PopupBlockEnabled },
                     { "blockedCount", _protection != null ? _protection.BlockedCount : 0 },
                     { "defenderScanning", _protection != null && _protection.IsDefenderScanning },
+                    { "avStatus", _protection != null ? _protection.GetCachedAvStatus() : new AvProtectionStatusDto() },
                     { "popupRules", _cfg.PopupRules ?? new List<string>() },
                     { "logs", _protection != null ? _protection.GetPopupLogs() : new List<PopupLogDto>() },
                 });
@@ -770,6 +771,7 @@ namespace YxPcButler
                 if (act == "taskbar_fix") ok = ProtectionManager.RestartTaskbarExplorer(out msg);
                 else if (act == "win_update") ok = ProtectionManager.OpenSystemUri("ms-settings:windowsupdate", out msg);
                 else if (act == "defender_ui") ok = ProtectionManager.OpenSystemUri("windowsdefender://", out msg);
+                else if (act == "defender_threat") ok = ProtectionManager.OpenSystemUri("windowsdefender://threat", out msg);
                 else if (act == "default_apps") ok = ProtectionManager.OpenSystemUri("ms-settings:defaultapps", out msg);
                 else if (act == "popup_scan")
                 {

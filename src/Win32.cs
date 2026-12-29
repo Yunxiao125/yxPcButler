@@ -191,6 +191,22 @@ namespace YxPcButler
         [DllImport("gdi32.dll")]
         public static extern bool DeleteObject(IntPtr hObject);
 
+        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHLoadIndirectString(string pszSource, StringBuilder pszOutBuf, int cchOutBuf, IntPtr ppvReserved);
+
+        public static string ResolveIndirectString(string source)
+        {
+            if (string.IsNullOrEmpty(source)) return "";
+            try
+            {
+                StringBuilder sb = new StringBuilder(512);
+                int hr = SHLoadIndirectString(source, sb, sb.Capacity, IntPtr.Zero);
+                if (hr == 0 && sb.Length > 0) return sb.ToString().Trim();
+            }
+            catch { }
+            return "";
+        }
+
         [DllImport("kernel32.dll")]
         private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
 
@@ -619,6 +635,29 @@ namespace YxPcButler
             }
         }
 
+        private static bool IsMostlyBrightOnTransparent(Bitmap bmp)
+        {
+            try
+            {
+                int stepX = Math.Max(1, bmp.Width / 16);
+                int stepY = Math.Max(1, bmp.Height / 16);
+                int opaque = 0, bright = 0, transparent = 0, total = 0;
+                for (int y = 0; y < bmp.Height; y += stepY)
+                {
+                    for (int x = 0; x < bmp.Width; x += stepX)
+                    {
+                        total++;
+                        Color c = bmp.GetPixel(x, y);
+                        if (c.A < 40) { transparent++; continue; }
+                        opaque++;
+                        if (c.R > 210 && c.G > 210 && c.B > 210) bright++;
+                    }
+                }
+                return transparent > total / 5 && opaque > 0 && ((double)bright / opaque) > 0.68;
+            }
+            catch { return false; }
+        }
+
         private static GraphicsPath RoundedRect(int x, int y, int w, int h, int r)
         {
             GraphicsPath path = new GraphicsPath();
@@ -694,6 +733,40 @@ namespace YxPcButler
             return "";
         }
 
+        public static string ResolveAppxLogoPath(string pkgRoot, string relLogo)
+        {
+            if (string.IsNullOrEmpty(pkgRoot) || string.IsNullOrEmpty(relLogo)) return "";
+            try
+            {
+                string norm = relLogo.Replace('/', '\\').TrimStart('\\');
+                string direct = Path.Combine(pkgRoot, norm);
+                if (File.Exists(direct)) return direct;
+
+                string dir = Path.GetDirectoryName(direct);
+                string stem = Path.GetFileNameWithoutExtension(direct);
+                string ext = Path.GetExtension(direct);
+                if (string.IsNullOrEmpty(ext)) ext = ".png";
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                {
+                    string[] scales = new string[] { ".scale-200", ".scale-150", ".scale-125", ".scale-100", ".targetsize-48", ".targetsize-32", ".targetsize-24" };
+                    for (int i = 0; i < scales.Length; i++)
+                    {
+                        string cand = Path.Combine(dir, stem + scales[i] + ext);
+                        if (File.Exists(cand)) return cand;
+                    }
+                    string[] matches = Directory.GetFiles(dir, stem + "*" + ext);
+                    for (int i = 0; i < matches.Length; i++)
+                    {
+                        if (matches[i].IndexOf("contrast", StringComparison.OrdinalIgnoreCase) < 0)
+                            return matches[i];
+                    }
+                    if (matches.Length > 0) return matches[0];
+                }
+            }
+            catch { }
+            return "";
+        }
+
         public static string RegisterOrGetIconKey(string rawPathOrCommand)
         {
             string filePath = ExtractTargetFilePath(rawPathOrCommand);
@@ -706,26 +779,62 @@ namespace YxPcButler
             }
 
             byte[] png = null;
+            string ext = Path.GetExtension(filePath).ToLowerInvariant();
             try
             {
-                using (Icon ico = Icon.ExtractAssociatedIcon(filePath))
+                if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp")
                 {
-                    if (ico != null)
+                    using (Bitmap rawBmp = new Bitmap(filePath))
+                    using (Bitmap sized = new Bitmap(32, 32, PixelFormat.Format32bppArgb))
                     {
-                        using (Bitmap rawBmp = ico.ToBitmap())
-                        using (Bitmap sized = new Bitmap(32, 32, PixelFormat.Format32bppArgb))
+                        bool mostlyWhite = IsMostlyBrightOnTransparent(rawBmp);
+                        using (Graphics g = Graphics.FromImage(sized))
                         {
-                            using (Graphics g = Graphics.FromImage(sized))
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.SmoothingMode = SmoothingMode.AntiAlias;
+                            g.Clear(Color.Transparent);
+                            if (mostlyWhite)
                             {
-                                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                                g.SmoothingMode = SmoothingMode.AntiAlias;
-                                g.Clear(Color.Transparent);
+                                using (GraphicsPath gp = RoundedRect(1, 1, 30, 30, 7))
+                                using (SolidBrush bg = new SolidBrush(Color.FromArgb(245, 20, 26, 34)))
+                                {
+                                    g.FillPath(bg, gp);
+                                }
+                                g.DrawImage(rawBmp, 4, 4, 24, 24);
+                            }
+                            else
+                            {
                                 g.DrawImage(rawBmp, 0, 0, 32, 32);
                             }
-                            using (MemoryStream ms = new MemoryStream())
+                        }
+                        using (MemoryStream ms = new MemoryStream())
+                        {
+                            sized.Save(ms, ImageFormat.Png);
+                            png = ms.ToArray();
+                        }
+                    }
+                }
+                else
+                {
+                    using (Icon ico = Icon.ExtractAssociatedIcon(filePath))
+                    {
+                        if (ico != null)
+                        {
+                            using (Bitmap rawBmp = ico.ToBitmap())
+                            using (Bitmap sized = new Bitmap(32, 32, PixelFormat.Format32bppArgb))
                             {
-                                sized.Save(ms, ImageFormat.Png);
-                                png = ms.ToArray();
+                                using (Graphics g = Graphics.FromImage(sized))
+                                {
+                                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                                    g.Clear(Color.Transparent);
+                                    g.DrawImage(rawBmp, 0, 0, 32, 32);
+                                }
+                                using (MemoryStream ms = new MemoryStream())
+                                {
+                                    sized.Save(ms, ImageFormat.Png);
+                                    png = ms.ToArray();
+                                }
                             }
                         }
                     }
