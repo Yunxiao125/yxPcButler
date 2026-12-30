@@ -178,6 +178,17 @@ namespace YxPcButler
                         }
                         message = "ok";
                         return true;
+                    case "mouse_abs":
+                        double rx = GetDouble(args, "xRatio", 0.5);
+                        double ry = GetDouble(args, "yRatio", 0.5);
+                        rx = Math.Max(0.0, Math.Min(1.0, rx));
+                        ry = Math.Max(0.0, Math.Min(1.0, ry));
+                        System.Drawing.Rectangle bnd = Screen.PrimaryScreen.Bounds;
+                        int tx = bnd.X + (int)Math.Round(rx * Math.Max(1, bnd.Width - 1));
+                        int ty = bnd.Y + (int)Math.Round(ry * Math.Max(1, bnd.Height - 1));
+                        Win32.SetCursorPos(tx, ty);
+                        message = "ok";
+                        return true;
                     case "mouse_click":
                         string btn = GetStr(args, "button", "left").ToLowerInvariant();
                         if (btn == "right")
@@ -205,7 +216,7 @@ namespace YxPcButler
                         message = "ok";
                         return true;
                     case "send_key":
-                        return HandleSendKey(GetStr(args, "key", ""), out message);
+                        return HandleSendKey(GetStr(args, "key", ""), args, out message);
                     case "type_text":
                         string txt = GetStr(args, "text", "");
                         if (txt.Length > 2000) txt = txt.Substring(0, 2000);
@@ -225,33 +236,131 @@ namespace YxPcButler
             }
         }
 
-        private bool HandleSendKey(string key, out string message)
+        private bool HandleSendKey(string key, Dictionary<string, object> args, out string message)
         {
             string k = (key ?? "").Trim().ToLowerInvariant();
             message = "已发送按键: " + k;
+
+            List<byte> mods = new List<byte>();
+            if (args != null && args.ContainsKey("mods") && args["mods"] is object[])
+            {
+                object[] ma = (object[])args["mods"];
+                for (int i = 0; i < ma.Length; i++)
+                {
+                    string m = (Convert.ToString(ma[i]) ?? "").Trim().ToLowerInvariant();
+                    if (m == "ctrl") mods.Add(Win32.VK_CONTROL);
+                    else if (m == "alt") mods.Add(Win32.VK_MENU);
+                    else if (m == "shift") mods.Add(Win32.VK_SHIFT);
+                    else if (m == "win") mods.Add(Win32.VK_LWIN);
+                }
+            }
+
+            if (mods.Count == 0)
+            {
+                switch (k)
+                {
+                    case "win_d": Win32.PressKeyCombo(Win32.VK_LWIN, Win32.VK_D); message = "已切换显示桌面"; return true;
+                    case "win_tab": Win32.PressKeyCombo(Win32.VK_LWIN, Win32.VK_TAB); message = "任务视图"; return true;
+                    case "alt_tab": Win32.PressKeyCombo(Win32.VK_MENU, Win32.VK_TAB); message = "已切换窗口"; return true;
+                    case "alt_f4": Win32.PressKeyCombo(Win32.VK_MENU, 0x73); message = "Alt+F4"; return true;
+                    case "ctrl_c": Win32.PressKeyCombo(Win32.VK_CONTROL, 0x43); return true;
+                    case "ctrl_v": Win32.PressKeyCombo(Win32.VK_CONTROL, 0x56); return true;
+                    case "ctrl_x": Win32.PressKeyCombo(Win32.VK_CONTROL, 0x58); return true;
+                    case "ctrl_z": Win32.PressKeyCombo(Win32.VK_CONTROL, 0x5A); return true;
+                    case "ctrl_a": Win32.PressKeyCombo(Win32.VK_CONTROL, 0x41); return true;
+                    case "ctrl_s": Win32.PressKeyCombo(Win32.VK_CONTROL, 0x53); return true;
+                    case "ctrl_w": Win32.PressKeyCombo(Win32.VK_CONTROL, 0x57); return true;
+                    case "ctrl_shift_esc":
+                        Win32.PressKeyComboMulti(new byte[] { Win32.VK_CONTROL, Win32.VK_SHIFT }, Win32.VK_ESCAPE);
+                        return true;
+                }
+            }
+
+            byte vk;
+            if (TryResolveVk(k, out vk))
+            {
+                if (mods.Count > 0) Win32.PressKeyComboMulti(mods.ToArray(), vk);
+                else Win32.PressKey(vk);
+                return true;
+            }
+            message = "未知按键: " + k;
+            return false;
+        }
+
+        private static bool TryResolveVk(string k, out byte vk)
+        {
+            vk = 0;
+            if (string.IsNullOrEmpty(k)) return false;
+            if (k.Length == 1)
+            {
+                char ch = k[0];
+                if (ch >= 'a' && ch <= 'z') { vk = (byte)('A' + (ch - 'a')); return true; }
+                if (ch >= '0' && ch <= '9') { vk = (byte)ch; return true; }
+            }
+            if (k.StartsWith("f") && k.Length <= 3)
+            {
+                int fn;
+                if (int.TryParse(k.Substring(1), out fn) && fn >= 1 && fn <= 12)
+                {
+                    vk = (byte)(0x70 + fn - 1);
+                    return true;
+                }
+            }
             switch (k)
             {
-                case "enter": Win32.PressKey(Win32.VK_RETURN); return true;
-                case "backspace": Win32.PressKey(Win32.VK_BACK); return true;
-                case "esc": Win32.PressKey(Win32.VK_ESCAPE); return true;
-                case "space": Win32.PressKey(Win32.VK_SPACE); return true;
-                case "tab": Win32.PressKey(Win32.VK_TAB); return true;
-                case "up": Win32.PressKey(Win32.VK_UP); return true;
-                case "down": Win32.PressKey(Win32.VK_DOWN); return true;
-                case "left": Win32.PressKey(Win32.VK_LEFT); return true;
-                case "right": Win32.PressKey(Win32.VK_RIGHT); return true;
-                case "win_d":
-                    Win32.PressKeyCombo(Win32.VK_LWIN, Win32.VK_D);
-                    message = "已切换显示桌面";
-                    return true;
-                case "alt_tab":
-                    Win32.PressKeyCombo(Win32.VK_MENU, Win32.VK_TAB);
-                    message = "已切换窗口";
-                    return true;
-                default:
-                    message = "未知按键: " + k;
-                    return false;
+                case "enter": vk = Win32.VK_RETURN; return true;
+                case "backspace": case "back": vk = Win32.VK_BACK; return true;
+                case "esc": vk = Win32.VK_ESCAPE; return true;
+                case "space": vk = Win32.VK_SPACE; return true;
+                case "tab": vk = Win32.VK_TAB; return true;
+                case "caps": vk = Win32.VK_CAPITAL; return true;
+                case "del": case "delete": vk = Win32.VK_DELETE; return true;
+                case "home": vk = Win32.VK_HOME; return true;
+                case "end": vk = Win32.VK_END; return true;
+                case "pgup": vk = Win32.VK_PRIOR; return true;
+                case "pgdn": vk = Win32.VK_NEXT; return true;
+                case "prtsc": vk = Win32.VK_SNAPSHOT; return true;
+                case "win": vk = Win32.VK_LWIN; return true;
+                case "up": vk = Win32.VK_UP; return true;
+                case "down": vk = Win32.VK_DOWN; return true;
+                case "left": vk = Win32.VK_LEFT; return true;
+                case "right": vk = Win32.VK_RIGHT; return true;
+                case "minus": case "-": vk = 0xBD; return true;
+                case "equal": case "=": vk = 0xBB; return true;
+                case "comma": case ",": vk = 0xBC; return true;
+                case "period": case ".": vk = 0xBE; return true;
+                case "slash": case "/": vk = 0xBF; return true;
+                case "semicolon": case ";": vk = 0xBA; return true;
+                case "quote": case "'": vk = 0xDE; return true;
+                case "lbracket": case "[": vk = 0xDB; return true;
+                case "rbracket": case "]": vk = 0xDD; return true;
+                case "backslash": case "\\": vk = 0xDC; return true;
+                case "grave": case "`": vk = 0xC0; return true;
+                default: return false;
             }
+        }
+
+        public static void GetNormalizedCursor(out double cx, out double cy)
+        {
+            cx = 0.5;
+            cy = 0.5;
+            try
+            {
+                System.Drawing.Rectangle b = Screen.PrimaryScreen.Bounds;
+                Win32.POINT pt;
+                if (Win32.GetCursorPos(out pt) && b.Width > 1 && b.Height > 1)
+                {
+                    cx = Math.Max(0.0, Math.Min(1.0, (pt.X - b.X) / (double)b.Width));
+                    cy = Math.Max(0.0, Math.Min(1.0, (pt.Y - b.Y) / (double)b.Height));
+                }
+            }
+            catch { }
+        }
+
+        private static double GetDouble(Dictionary<string, object> d, string key, double defVal)
+        {
+            if (d == null || !d.ContainsKey(key) || d[key] == null) return defVal;
+            try { return Convert.ToDouble(d[key]); } catch { return defVal; }
         }
 
         public byte[] CaptureScreenJpeg(int maxWidth, long quality)
@@ -264,6 +373,7 @@ namespace YxPcButler
                     using (Graphics g = Graphics.FromImage(full))
                     {
                         g.CopyFromScreen(bounds.X, bounds.Y, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+                        Win32.DrawCursorOnGraphics(g, bounds);
                     }
 
                     int outW = bounds.Width;

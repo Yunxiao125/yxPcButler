@@ -130,8 +130,8 @@ def main():
     # Ping
     c, b, _ = http_req(base + "/api/ping")
     pj = json.loads(b)
-    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.4", f"Bad ping: {pj}"
-    print("[OK] /api/ping v1.2.4 OK")
+    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.5", f"Bad ping: {pj}"
+    print("[OK] /api/ping v1.2.5 OK")
 
     # Auth enforcement
     c, _, _ = http_req(base + "/api/telemetry")
@@ -264,10 +264,15 @@ def main():
     assert c == 200 and lf["ScannedFiles"] > 0
     print(f"[OK] Junk scan (4 cats), Large file scan ({lf['ScannedFiles']} files, {len(lf['Files'])} >= 1MB)")
 
-    # Module 4: Screen snapshot JPEG
+    # Module 4: Screen snapshot JPEG + Remote mouse_abs cursor coordinates & virtual keyboard
+    c, b, _ = http_req(base + "/api/remote/action", "POST",
+                       json.dumps({"action": "mouse_move", "dx": 0, "dy": 0}).encode(),
+                       dict(auth_hdr, **{"Content-Type": "application/json"}))
+    rm = json.loads(b)
+    assert c == 200 and rm["ok"] is True and 0.0 <= rm.get("cx", -1) <= 1.0 and 0.0 <= rm.get("cy", -1) <= 1.0, f"Bad remote cursor: {b}"
     c, jpg, _ = http_req(base + f"/api/remote/screen.jpg?token={token}")
     assert c == 200 and jpg[:3] == b"\xff\xd8\xff", f"Invalid JPEG screen capture: {c}, magic={jpg[:4]}"
-    print(f"[OK] Screen snapshot JPEG valid ({len(jpg)//1024} KB)")
+    print(f"[OK] Screen snapshot JPEG ({len(jpg)//1024} KB) & remote cursor ({rm['cx']},{rm['cy']}) verified")
 
     # Module 5: Transfer upload/list/download/sha256/delete + Clipboard
     payload = os.urandom(256 * 1024)

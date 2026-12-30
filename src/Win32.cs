@@ -56,6 +56,25 @@ namespace YxPcButler
         }
 
         [StructLayout(LayoutKind.Sequential)]
+        public struct CURSORINFO
+        {
+            public int cbSize;
+            public int flags;
+            public IntPtr hCursor;
+            public POINT ptScreenPos;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct ICONINFO
+        {
+            public bool fIcon;
+            public int xHotspot;
+            public int yHotspot;
+            public IntPtr hbmMask;
+            public IntPtr hbmColor;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
         private struct INPUT
         {
             public uint type;
@@ -108,13 +127,22 @@ namespace YxPcButler
         public const byte VK_BACK = 0x08;
         public const byte VK_TAB = 0x09;
         public const byte VK_RETURN = 0x0D;
+        public const byte VK_SHIFT = 0x10;
+        public const byte VK_CONTROL = 0x11;
+        public const byte VK_MENU = 0x12;
+        public const byte VK_CAPITAL = 0x14;
         public const byte VK_ESCAPE = 0x1B;
         public const byte VK_SPACE = 0x20;
+        public const byte VK_PRIOR = 0x21;
+        public const byte VK_NEXT = 0x22;
+        public const byte VK_END = 0x23;
+        public const byte VK_HOME = 0x24;
         public const byte VK_LEFT = 0x25;
         public const byte VK_UP = 0x26;
         public const byte VK_RIGHT = 0x27;
         public const byte VK_DOWN = 0x28;
-        public const byte VK_MENU = 0x12;
+        public const byte VK_SNAPSHOT = 0x2C;
+        public const byte VK_DELETE = 0x2E;
         public const byte VK_LWIN = 0x5B;
         public const byte VK_D = 0x44;
         public const byte VK_G = 0x47;
@@ -187,6 +215,18 @@ namespace YxPcButler
 
         [DllImport("user32.dll")]
         public static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetCursorInfo(out CURSORINFO pci);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr CopyIcon(IntPtr hIcon);
+
+        [DllImport("user32.dll")]
+        public static extern bool DrawIconEx(IntPtr hdc, int xLeft, int yTop, IntPtr hIcon, int cxWidth, int cyHeight, int istepIfAniCur, IntPtr hbrFlickerFreeDraw, uint diFlags);
 
         [DllImport("gdi32.dll")]
         public static extern bool DeleteObject(IntPtr hObject);
@@ -389,6 +429,87 @@ namespace YxPcButler
             keybd_event(vk, 0, 0, UIntPtr.Zero);
             keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
             keybd_event(modVk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
+
+        public static void PressKeyComboMulti(byte[] mods, byte vk)
+        {
+            if (mods != null)
+            {
+                for (int i = 0; i < mods.Length; i++) keybd_event(mods[i], 0, 0, UIntPtr.Zero);
+            }
+            keybd_event(vk, 0, 0, UIntPtr.Zero);
+            keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            if (mods != null)
+            {
+                for (int i = mods.Length - 1; i >= 0; i--) keybd_event(mods[i], 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            }
+        }
+
+        public static void DrawCursorOnGraphics(Graphics g, Rectangle bounds)
+        {
+            try
+            {
+                CURSORINFO ci = new CURSORINFO();
+                ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+                if (!GetCursorInfo(out ci) || (ci.flags & 0x00000001) == 0) return;
+
+                int x = ci.ptScreenPos.X - bounds.X;
+                int y = ci.ptScreenPos.Y - bounds.Y;
+                if (x < -32 || y < -32 || x > bounds.Width + 32 || y > bounds.Height + 32) return;
+
+                bool drew = false;
+                if (ci.hCursor != IntPtr.Zero)
+                {
+                    IntPtr hCopy = CopyIcon(ci.hCursor);
+                    if (hCopy != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            ICONINFO ii;
+                            if (GetIconInfo(hCopy, out ii))
+                            {
+                                try
+                                {
+                                    int drawX = x - ii.xHotspot;
+                                    int drawY = y - ii.yHotspot;
+                                    IntPtr hdc = g.GetHdc();
+                                    try
+                                    {
+                                        drew = DrawIconEx(hdc, drawX, drawY, hCopy, 0, 0, 0, IntPtr.Zero, 0x0003);
+                                    }
+                                    finally { g.ReleaseHdc(hdc); }
+                                }
+                                finally
+                                {
+                                    if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+                                    if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+                                }
+                            }
+                        }
+                        finally { DestroyIcon(hCopy); }
+                    }
+                }
+                if (!drew)
+                {
+                    PointF[] arrow = new PointF[]
+                    {
+                        new PointF(x, y),
+                        new PointF(x, y + 18),
+                        new PointF(x + 4, y + 14),
+                        new PointF(x + 8, y + 21),
+                        new PointF(x + 11, y + 19.5f),
+                        new PointF(x + 7, y + 12.5f),
+                        new PointF(x + 13, y + 12.5f),
+                    };
+                    using (SolidBrush sb = new SolidBrush(Color.White))
+                    using (Pen pen = new Pen(Color.Black, 1.5f))
+                    {
+                        g.FillPolygon(sb, arrow);
+                        g.DrawPolygon(pen, arrow);
+                    }
+                }
+            }
+            catch { }
         }
 
         public static void SendUnicodeText(string text)

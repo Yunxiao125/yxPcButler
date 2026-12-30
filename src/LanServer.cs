@@ -499,7 +499,7 @@ namespace YxPcButler
                         {
                             { "ok", true },
                             { "app", "yxPcButler" },
-                            { "version", "1.2.4" },
+                            { "version", "1.2.5" },
                             { "hostname", Environment.MachineName },
                             { "port", Port },
                         });
@@ -549,7 +549,7 @@ namespace YxPcButler
                         { "ok", true },
                         { "token", tok },
                         { "hostname", Environment.MachineName },
-                        { "version", "1.2.4" },
+                        { "version", "1.2.5" },
                     });
                     return;
                 }
@@ -878,7 +878,15 @@ namespace YxPcButler
                 string action = GetStr(body, "action", "");
                 string msg;
                 bool ok = _remote.ExecuteAction(action, body, out msg);
-                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", ok }, { "message", msg } });
+                double cx, cy;
+                RemoteAndTransfer.GetNormalizedCursor(out cx, out cy);
+                SendJson(stream, "200 OK", new Dictionary<string, object>
+                {
+                    { "ok", ok },
+                    { "message", msg },
+                    { "cx", Math.Round(cx, 4) },
+                    { "cy", Math.Round(cy, 4) },
+                });
                 return;
             }
             if (method == "GET" && path == "/api/transfer/list")
@@ -1027,6 +1035,14 @@ namespace YxPcButler
                     string action = GetStr(dict, "action", "");
                     string dummy;
                     _remote.ExecuteAction(action, dict, out dummy);
+                    double cx, cy;
+                    RemoteAndTransfer.GetNormalizedCursor(out cx, out cy);
+                    SendWsText(ws, _json.Serialize(new Dictionary<string, object>
+                    {
+                        { "type", "cursor" },
+                        { "cx", Math.Round(cx, 4) },
+                        { "cy", Math.Round(cy, 4) },
+                    }));
                 }
             }
             catch { }

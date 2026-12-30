@@ -22,7 +22,7 @@ namespace YxPcButler
 {
     public class MainWindow : Window
     {
-        public const string AppVersion = "1.2.4";
+        public const string AppVersion = "1.2.5";
         private const double NormalWidth = 439.0;
         private const double NormalHeight = 604.0;
 

@@ -4,10 +4,12 @@ import android.app.DownloadManager;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
@@ -93,7 +95,28 @@ public class ConsoleActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public String getAppVersion() {
-            return "1.2.4";
+            return "1.2.5";
+        }
+
+        @JavascriptInterface
+        public void setLandscape(final boolean landscape) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (landscape) {
+                        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                        getWindow().getDecorView().setSystemUiVisibility(
+                                View.SYSTEM_UI_FLAG_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                    } else {
+                        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+                    }
+                }
+            });
         }
     }
 
@@ -218,6 +241,7 @@ public class ConsoleActivity extends AppCompatActivity {
     }
 
     private void goToHub(String msg) {
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         Intent it = new Intent(this, ConnectActivity.class);
         it.putExtra(ConnectActivity.EXTRA_STAY_HUB, true);
         if (msg != null && !msg.isEmpty()) it.putExtra(ConnectActivity.EXTRA_DISCONNECT_MSG, msg);

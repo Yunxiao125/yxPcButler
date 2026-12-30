@@ -177,7 +177,30 @@ canvas.spark { width: 100%; height: 40px; display: block; }
 .drive-rings { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .drive-chip { display: flex; align-items: center; gap: 8px; background: var(--surf2); border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
 
-.screen-box { background: #0c1820; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; min-height: 110px; display: flex; align-items: center; justify-content: center; margin-bottom: 8px; }
+.screen-box { position: relative; background: #0c1820; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; min-height: 150px; display: flex; align-items: center; justify-content: center; margin-bottom: 8px; touch-action: none; user-select: none; }
+.screen-box img { width: 100%; height: auto; display: block; pointer-events: none; }
+.pc-cursor { position: absolute; width: 22px; height: 22px; pointer-events: none; z-index: 8; transform: translate(-2px, -2px); filter: drop-shadow(0 1px 3px rgba(0,0,0,.65)); display: none; }
+.screen-box.has-frame .pc-cursor { display: block; }
+.cursor-ring { position: absolute; width: 24px; height: 24px; border-radius: 50%; border: 2px solid #00d2e6; pointer-events: none; transform: translate(-50%,-50%) scale(.4); opacity: 0; z-index: 7; }
+.cursor-ring.pop { animation: yxCurPop .36s ease-out forwards; }
+@keyframes yxCurPop { 0% { opacity: .95; transform: translate(-50%,-50%) scale(.35); } 100% { opacity: 0; transform: translate(-50%,-50%) scale(1.35); } }
+.kbd-drawer { margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--border); display: none; }
+.kbd-drawer.open { display: block; animation: fadeIn .14s ease; }
+.kbd-row { display: flex; gap: 4px; margin-bottom: 5px; }
+.vk-btn { flex: 1; min-width: 0; height: 32px; border-radius: 7px; border: 1px solid var(--border); background: var(--surf2); color: var(--strong); font-size: 11.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; padding: 0 2px; cursor: pointer; font-family: inherit; user-select: none; }
+.vk-btn:active { transform: scale(.93); opacity: .82; }
+.vk-btn.wide { flex: 1.5; }
+.vk-btn.space { flex: 3.6; }
+.vk-btn.pri { background: linear-gradient(90deg, var(--pri-a), var(--pri-b)); color: var(--pri-fg); border: 0; }
+.vk-btn.mod-on { background: var(--accent); color: #fff; border-color: var(--accent); box-shadow: 0 2px 8px var(--glow); }
+body.remote-landscape .topbar, body.remote-landscape .navbar { display: none !important; }
+body.remote-landscape .main { padding: 8px 10px; overflow: hidden; }
+body.remote-landscape #tab-remote { display: grid !important; grid-template-columns: 1.65fr 1fr; gap: 10px; height: calc(100vh - 16px); align-items: stretch; }
+body.remote-landscape .land-screen-card { margin-bottom: 0; display: flex; flex-direction: column; height: 100%; }
+body.remote-landscape .land-screen-card .screen-box { flex: 1 1 auto; margin-bottom: 0; min-height: 0; background: #081217; }
+body.remote-landscape .land-screen-card .screen-box img { max-height: 100%; width: 100%; object-fit: contain; }
+body.remote-landscape .land-ctrl-col { overflow-y: auto; height: 100%; padding-right: 2px; }
+body.remote-landscape .land-hide { display: none !important; }
 .screen-box img { width: 100%; display: block; }
 .touchpad { height: 175px; border-radius: 12px; background: radial-gradient(circle at 50% 45%, var(--accent-soft), var(--surf2)); border: 1px dashed var(--border-s); touch-action: none; user-select: none; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; text-align: center; padding: 12px; }
 .pad-btns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 8px; }
@@ -432,57 +455,157 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 
   <!-- TAB 4: 远程控制 -->
   <section class="tab-pane" id="tab-remote">
-    <div class="card">
-      <div class="card-title"><span>电脑屏幕快照</span><button class="btn sm" onclick="refreshScreen()">刷新画面</button></div>
-      <div class="screen-box" id="screenBox"><span class="sub">点击“刷新画面”查看电脑屏幕</span></div>
+    <div class="card land-screen-card">
+      <div class="card-title" style="gap:6px;flex-wrap:wrap">
+        <span>电脑屏幕</span>
+        <div style="display:flex;gap:5px;align-items:center">
+          <button class="btn sm" id="btnLiveScreen" onclick="toggleLiveScreen()">实时 2fps</button>
+          <button class="btn sm" id="btnLandscape" onclick="toggleRemoteLandscape()">横屏</button>
+          <button class="btn sm primary" onclick="refreshScreen()">刷新</button>
+        </div>
+      </div>
+      <div class="screen-box" id="screenBox">
+        <span class="sub" id="screenPlaceholder">点击“刷新”或“实时 2fps”查看屏幕 · 支持直接点选移动鼠标</span>
+        <img id="screenImg" style="display:none" alt="PC Screen">
+        <svg class="pc-cursor" id="pcCursor" viewBox="0 0 24 24">
+          <path d="M4,2 L4,19 L8.8,14.5 L12.3,21.5 L15.2,20.1 L11.7,13.1 L17.8,13.1 Z" fill="#00a8b8" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>
+        <div class="cursor-ring" id="cursorRing"></div>
+      </div>
+      <div class="sub" id="cursorHintTxt">单指滑动屏幕或下方触控板即可移动鼠标，轻点左键</div>
     </div>
-    <div class="card">
-      <div class="card-title"><span>无线触控板</span><span class="sub">单指移动 · 双指滚动</span></div>
-      <div class="touchpad" id="touchpad">在此滑动控制电脑鼠标<br>双指轻点 = 右键</div>
-      <div class="pad-btns">
-        <button class="btn sm" onclick="remoteAction({action:'mouse_click',button:'left'})">左键</button>
-        <button class="btn sm" onclick="remoteAction({action:'mouse_click',button:'double'})">双击</button>
-        <button class="btn sm" onclick="remoteAction({action:'mouse_click',button:'right'})">右键</button>
+
+    <div class="land-ctrl-col">
+      <div class="card">
+        <div class="card-title">
+          <span>鼠标与键盘控制</span>
+          <button class="btn sm" id="btnToggleKbd" onclick="toggleKbdDrawer()">⌨ 展开键盘</button>
+        </div>
+        <div class="touchpad" id="touchpad" style="height:128px">在此滑动精准控制电脑鼠标<br>单指轻点左键 · 双指滚动 / 轻点右键</div>
+        <div class="pad-btns">
+          <button class="btn sm" onclick="remoteAction({action:'mouse_click',button:'left'})">左键</button>
+          <button class="btn sm" onclick="remoteAction({action:'mouse_click',button:'double'})">双击</button>
+          <button class="btn sm" onclick="remoteAction({action:'mouse_click',button:'right'})">右键</button>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <input class="input" id="remoteText" placeholder="输入文字发送到电脑…">
+          <button class="btn sm primary" onclick="sendRemoteText()">发送</button>
+        </div>
+        <div class="key-grid">
+          <button class="btn sm" onclick="remoteAction({action:'send_key',key:'win_d'})">桌面</button>
+          <button class="btn sm" onclick="remoteAction({action:'send_key',key:'alt_tab'})">切窗</button>
+          <button class="btn sm" onclick="remoteAction({action:'send_key',key:'enter'})">回车</button>
+          <button class="btn sm" onclick="remoteAction({action:'send_key',key:'esc'})">Esc</button>
+        </div>
+
+        <!-- Collapsible Full PC Keyboard -->
+        <div class="kbd-drawer" id="kbdDrawer">
+          <div class="kbd-row">
+            <button class="vk-btn" data-mod="ctrl" onclick="toggleMod('ctrl',this)">Ctrl</button>
+            <button class="vk-btn" data-mod="alt" onclick="toggleMod('alt',this)">Alt</button>
+            <button class="vk-btn" data-mod="shift" onclick="toggleMod('shift',this)">Shift</button>
+            <button class="vk-btn" data-mod="win" onclick="toggleMod('win',this)">Win</button>
+            <button class="vk-btn" id="btnFnRow" onclick="toggleFnLayer()">Fn/F区</button>
+            <button class="vk-btn" onclick="sendKbdCombo('ctrl_c')">复制</button>
+            <button class="vk-btn" onclick="sendKbdCombo('ctrl_v')">粘贴</button>
+            <button class="vk-btn" onclick="sendKbdCombo('del')">Del</button>
+          </div>
+          <div id="kbdFnLayer" style="display:none">
+            <div class="kbd-row">
+              <button class="vk-btn" onclick="sendVKey('f1')">F1</button><button class="vk-btn" onclick="sendVKey('f2')">F2</button>
+              <button class="vk-btn" onclick="sendVKey('f3')">F3</button><button class="vk-btn" onclick="sendVKey('f4')">F4</button>
+              <button class="vk-btn" onclick="sendVKey('f5')">F5</button><button class="vk-btn" onclick="sendVKey('f6')">F6</button>
+              <button class="vk-btn" onclick="sendVKey('f7')">F7</button><button class="vk-btn" onclick="sendVKey('f8')">F8</button>
+            </div>
+            <div class="kbd-row">
+              <button class="vk-btn" onclick="sendVKey('f9')">F9</button><button class="vk-btn" onclick="sendVKey('f10')">F10</button>
+              <button class="vk-btn" onclick="sendVKey('f11')">F11</button><button class="vk-btn" onclick="sendVKey('f12')">F12</button>
+              <button class="vk-btn" onclick="sendVKey('home')">Home</button><button class="vk-btn" onclick="sendVKey('end')">End</button>
+              <button class="vk-btn" onclick="sendVKey('pgup')">PgUp</button><button class="vk-btn" onclick="sendVKey('pgdn')">PgDn</button>
+            </div>
+            <div class="kbd-row">
+              <button class="vk-btn wide" onclick="sendKbdCombo('ctrl_a')">Ctrl+A</button>
+              <button class="vk-btn wide" onclick="sendKbdCombo('ctrl_z')">Ctrl+Z</button>
+              <button class="vk-btn wide" onclick="sendKbdCombo('ctrl_s')">Ctrl+S</button>
+              <button class="vk-btn wide" onclick="sendKbdCombo('alt_f4')">Alt+F4</button>
+              <button class="vk-btn wide" onclick="sendVKey('prtsc')">PrtSc</button>
+            </div>
+          </div>
+          <div id="kbdMainLayer">
+            <div class="kbd-row">
+              <button class="vk-btn" onclick="sendVKey('1')">1</button><button class="vk-btn" onclick="sendVKey('2')">2</button>
+              <button class="vk-btn" onclick="sendVKey('3')">3</button><button class="vk-btn" onclick="sendVKey('4')">4</button>
+              <button class="vk-btn" onclick="sendVKey('5')">5</button><button class="vk-btn" onclick="sendVKey('6')">6</button>
+              <button class="vk-btn" onclick="sendVKey('7')">7</button><button class="vk-btn" onclick="sendVKey('8')">8</button>
+              <button class="vk-btn" onclick="sendVKey('9')">9</button><button class="vk-btn" onclick="sendVKey('0')">0</button>
+            </div>
+            <div class="kbd-row">
+              <button class="vk-btn" onclick="sendVKey('q')">Q</button><button class="vk-btn" onclick="sendVKey('w')">W</button>
+              <button class="vk-btn" onclick="sendVKey('e')">E</button><button class="vk-btn" onclick="sendVKey('r')">R</button>
+              <button class="vk-btn" onclick="sendVKey('t')">T</button><button class="vk-btn" onclick="sendVKey('y')">Y</button>
+              <button class="vk-btn" onclick="sendVKey('u')">U</button><button class="vk-btn" onclick="sendVKey('i')">I</button>
+              <button class="vk-btn" onclick="sendVKey('o')">O</button><button class="vk-btn" onclick="sendVKey('p')">P</button>
+            </div>
+            <div class="kbd-row">
+              <button class="vk-btn" onclick="sendVKey('a')">A</button><button class="vk-btn" onclick="sendVKey('s')">S</button>
+              <button class="vk-btn" onclick="sendVKey('d')">D</button><button class="vk-btn" onclick="sendVKey('f')">F</button>
+              <button class="vk-btn" onclick="sendVKey('g')">G</button><button class="vk-btn" onclick="sendVKey('h')">H</button>
+              <button class="vk-btn" onclick="sendVKey('j')">J</button><button class="vk-btn" onclick="sendVKey('k')">K</button>
+              <button class="vk-btn" onclick="sendVKey('l')">L</button><button class="vk-btn" onclick="sendVKey('backspace')">⌫</button>
+            </div>
+            <div class="kbd-row">
+              <button class="vk-btn" onclick="sendVKey('tab')">Tab</button>
+              <button class="vk-btn" onclick="sendVKey('z')">Z</button><button class="vk-btn" onclick="sendVKey('x')">X</button>
+              <button class="vk-btn" onclick="sendVKey('c')">C</button><button class="vk-btn" onclick="sendVKey('v')">V</button>
+              <button class="vk-btn" onclick="sendVKey('b')">B</button><button class="vk-btn" onclick="sendVKey('n')">N</button>
+              <button class="vk-btn" onclick="sendVKey('m')">M</button>
+              <button class="vk-btn" onclick="sendVKey('up')">↑</button>
+              <button class="vk-btn pri" onclick="sendVKey('enter')">↵</button>
+            </div>
+            <div class="kbd-row" style="margin-bottom:0">
+              <button class="vk-btn" onclick="sendVKey('esc')">Esc</button>
+              <button class="vk-btn" onclick="sendVKey('minus')">-</button>
+              <button class="vk-btn space" onclick="sendVKey('space')">空格 Space</button>
+              <button class="vk-btn" onclick="sendVKey('period')">.</button>
+              <button class="vk-btn" onclick="sendVKey('slash')">/</button>
+              <button class="vk-btn" onclick="sendVKey('left')">←</button>
+              <button class="vk-btn" onclick="sendVKey('down')">↓</button>
+              <button class="vk-btn" onclick="sendVKey('right')">→</button>
+            </div>
+          </div>
+        </div>
       </div>
-      <div style="display:flex;gap:8px;margin-top:10px">
-        <input class="input" id="remoteText" placeholder="输入文字发送到电脑…">
-        <button class="btn sm primary" onclick="sendRemoteText()">发送</button>
+
+      <div class="card">
+        <div class="card-title"><span>音量与媒体</span><span class="sub" id="volLabel">--%</span></div>
+        <input type="range" min="0" max="100" id="volSlider" onchange="remoteAction({action:'set_volume',value:+this.value})" oninput="document.getElementById('volLabel').textContent=this.value+'%'">
+        <div class="media-grid">
+          <button class="btn sm" onclick="remoteAction({action:'vol_mute'})">静音</button>
+          <button class="btn sm" onclick="remoteAction({action:'media_prev'})">上一曲</button>
+          <button class="btn sm primary" onclick="remoteAction({action:'media_play_pause'})">播/停</button>
+          <button class="btn sm" onclick="remoteAction({action:'media_next'})">下一曲</button>
+        </div>
       </div>
-      <div class="key-grid">
-        <button class="btn sm" onclick="remoteAction({action:'send_key',key:'win_d'})">桌面</button>
-        <button class="btn sm" onclick="remoteAction({action:'send_key',key:'alt_tab'})">切窗</button>
-        <button class="btn sm" onclick="remoteAction({action:'send_key',key:'enter'})">回车</button>
-        <button class="btn sm" onclick="remoteAction({action:'send_key',key:'esc'})">Esc</button>
+
+      <div class="card land-hide">
+        <div class="card-title"><span>电源控制</span></div>
+        <div class="power-grid">
+          <button class="btn sm" onclick="remoteAction({action:'lock'})">锁屏</button>
+          <button class="btn sm" onclick="remoteAction({action:'screen_off'})">熄屏</button>
+          <button class="btn sm" onclick="confirmPower('sleep','确定让电脑睡眠？')">睡眠</button>
+          <button class="btn sm" onclick="confirmPower('shutdown_timed','30 分钟后关机？',{seconds:1800})">30分关机</button>
+          <button class="btn sm" onclick="remoteAction({action:'shutdown_cancel'})">取消关机</button>
+          <button class="btn sm danger" onclick="confirmPower('shutdown_timed','15 秒后关机？',{seconds:15})">立即关机</button>
+        </div>
       </div>
-    </div>
-    <div class="card">
-      <div class="card-title"><span>音量与媒体</span><span class="sub" id="volLabel">--%</span></div>
-      <input type="range" min="0" max="100" id="volSlider" onchange="remoteAction({action:'set_volume',value:+this.value})" oninput="document.getElementById('volLabel').textContent=this.value+'%'">
-      <div class="media-grid">
-        <button class="btn sm" onclick="remoteAction({action:'vol_mute'})">静音</button>
-        <button class="btn sm" onclick="remoteAction({action:'media_prev'})">上一曲</button>
-        <button class="btn sm primary" onclick="remoteAction({action:'media_play_pause'})">播/停</button>
-        <button class="btn sm" onclick="remoteAction({action:'media_next'})">下一曲</button>
-      </div>
-    </div>
-    <div class="card">
-      <div class="card-title"><span>电源控制</span></div>
-      <div class="power-grid">
-        <button class="btn sm" onclick="remoteAction({action:'lock'})">锁屏</button>
-        <button class="btn sm" onclick="remoteAction({action:'screen_off'})">熄屏</button>
-        <button class="btn sm" onclick="confirmPower('sleep','确定让电脑睡眠？')">睡眠</button>
-        <button class="btn sm" onclick="confirmPower('shutdown_timed','30 分钟后关机？',{seconds:1800})">30分关机</button>
-        <button class="btn sm" onclick="remoteAction({action:'shutdown_cancel'})">取消关机</button>
-        <button class="btn sm danger" onclick="confirmPower('shutdown_timed','15 秒后关机？',{seconds:15})">立即关机</button>
-      </div>
-    </div>
-    <div class="card">
-      <div class="card-title"><span>实用工具箱</span></div>
-      <div class="key-grid" style="margin-top:0">
-        <button class="btn sm" onclick="runTool('screenshot')">截图</button>
-        <button class="btn sm" onclick="runTool('calc')">计算器</button>
-        <button class="btn sm" onclick="runTool('notepad')">记事本</button>
-        <button class="btn sm" onclick="runTool('dns_flush')">清DNS</button>
+      <div class="card land-hide">
+        <div class="card-title"><span>实用工具箱</span></div>
+        <div class="key-grid" style="margin-top:0">
+          <button class="btn sm" onclick="runTool('screenshot')">截图</button>
+          <button class="btn sm" onclick="runTool('calc')">计算器</button>
+          <button class="btn sm" onclick="runTool('notepad')">记事本</button>
+          <button class="btn sm" onclick="runTool('dns_flush')">清DNS</button>
+        </div>
       </div>
     </div>
   </section>
@@ -644,12 +767,17 @@ document.getElementById("cmOkBtn").onclick = () => { const c = cmCb; cmCb = null
 
 function goTab(name) {
   currentTab = name;
+  if (name !== "remote") {
+    stopLiveScreen();
+    if (isRemoteLandscape) setRemoteLandscape(false);
+  }
   document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
   document.getElementById("tab-" + name).classList.add("active");
   document.querySelector('.nav-btn[data-tab="' + name + '"]').classList.add("active");
   if (name === "proc") loadProcs();
   if (name === "clean") scanJunk();
+  if (name === "remote" && !document.getElementById("screenBox").classList.contains("has-frame")) refreshScreen();
   if (name === "files") { loadFiles(); pullClipboard(true); }
 }
 function switchProcSub(sub) {
@@ -687,6 +815,7 @@ function connectWs() {
     try {
       const m = JSON.parse(ev.data);
       if (m.type === "telemetry" && m.data) updateTelemetry(m.data);
+      else if (m.type === "cursor") updateVirtualCursor(m.cx, m.cy);
       else if (m.type === "files" && currentTab === "files") renderFiles(m.files || []);
     } catch (e) {}
   };
@@ -943,14 +1072,203 @@ async function scanLargeFiles() {
 }
 function trashLarge(enc) { const p = decodeURIComponent(enc); showConfirm("移入回收站", "确定删除？\n" + p, async () => { const j = await api("/api/largefiles/trash", { json: { path: p } }); toast(j.message || "已完成"); scanLargeFiles(); }); }
 
+let liveScreenOn = false, liveScreenTimer = null, isRemoteLandscape = false, kbdOpen = false, fnLayerOpen = false;
+let activeMods = {}, curRatioX = 0.5, curRatioY = 0.5;
+
 async function remoteAction(p) {
-  if (ws && ws.readyState === 1 && (p.action === "mouse_move" || p.action === "mouse_scroll")) { ws.send(JSON.stringify(Object.assign({ type: "action" }, p))); return; }
+  if (ws && ws.readyState === 1 && (p.action === "mouse_move" || p.action === "mouse_abs" || p.action === "mouse_scroll")) {
+    ws.send(JSON.stringify(Object.assign({ type: "action" }, p)));
+    return;
+  }
   const j = await api("/api/remote/action", { json: p });
+  if (typeof j.cx === "number" && typeof j.cy === "number") updateVirtualCursor(j.cx, j.cy);
   if (j.message && j.message !== "ok") toast(j.message);
 }
 function confirmPower(a, m, e) { showConfirm("电源确认", m, () => remoteAction(Object.assign({ action: a }, e || {}))); }
 function sendRemoteText() { const el = document.getElementById("remoteText"); if (!el.value) return; remoteAction({ action: "type_text", text: el.value }); el.value = ""; }
-function refreshScreen() { document.getElementById("screenBox").innerHTML = '<img src="/api/remote/screen.jpg?token=' + encodeURIComponent(token) + '&t=' + Date.now() + '">'; }
+
+function updateVirtualCursor(cx, cy) {
+  if (typeof cx !== "number" || typeof cy !== "number") return;
+  curRatioX = Math.max(0, Math.min(1, cx));
+  curRatioY = Math.max(0, Math.min(1, cy));
+  const box = document.getElementById("screenBox");
+  const img = document.getElementById("screenImg");
+  const cur = document.getElementById("pcCursor");
+  if (!box || !img || !cur || img.style.display === "none") return;
+  const br = box.getBoundingClientRect();
+  const ir = img.getBoundingClientRect();
+  const px = (ir.left - br.left) + curRatioX * ir.width;
+  const py = (ir.top - br.top) + curRatioY * ir.height;
+  cur.style.left = px + "px";
+  cur.style.top = py + "px";
+  const hint = document.getElementById("cursorHintTxt");
+  if (hint) hint.textContent = "鼠标指针坐标：" + Math.round(curRatioX * 100) + "%, " + Math.round(curRatioY * 100) + "% · 可直接在画面上滑动或点击";
+}
+
+function showCursorRipple(px, py) {
+  const ring = document.getElementById("cursorRing");
+  if (!ring) return;
+  ring.style.left = px + "px";
+  ring.style.top = py + "px";
+  ring.classList.remove("pop");
+  void ring.offsetWidth;
+  ring.classList.add("pop");
+}
+
+function refreshScreen(onDone) {
+  const img = document.getElementById("screenImg");
+  const box = document.getElementById("screenBox");
+  const ph = document.getElementById("screenPlaceholder");
+  if (!img || !box) return;
+  const url = "/api/remote/screen.jpg?token=" + encodeURIComponent(token) + "&t=" + Date.now();
+  const probe = new Image();
+  probe.onload = () => {
+    img.src = probe.src;
+    img.style.display = "block";
+    if (ph) ph.style.display = "none";
+    box.classList.add("has-frame");
+    updateVirtualCursor(curRatioX, curRatioY);
+    if (onDone) onDone();
+  };
+  probe.onerror = () => { if (onDone) onDone(); };
+  probe.src = url;
+}
+
+function toggleLiveScreen() {
+  if (liveScreenOn) stopLiveScreen();
+  else startLiveScreen();
+}
+function startLiveScreen() {
+  liveScreenOn = true;
+  const btn = document.getElementById("btnLiveScreen");
+  if (btn) { btn.classList.add("primary"); btn.textContent = "实时中 ●"; }
+  function loop() {
+    if (!liveScreenOn || currentTab !== "remote") return;
+    refreshScreen(() => {
+      if (!liveScreenOn) return;
+      clearTimeout(liveScreenTimer);
+      liveScreenTimer = setTimeout(loop, 360);
+    });
+  }
+  loop();
+}
+function stopLiveScreen() {
+  liveScreenOn = false;
+  clearTimeout(liveScreenTimer);
+  const btn = document.getElementById("btnLiveScreen");
+  if (btn) { btn.classList.remove("primary"); btn.textContent = "实时 2fps"; }
+}
+
+function toggleRemoteLandscape() {
+  setRemoteLandscape(!isRemoteLandscape);
+}
+function setRemoteLandscape(on) {
+  isRemoteLandscape = !!on;
+  document.body.classList.toggle("remote-landscape", isRemoteLandscape);
+  const btn = document.getElementById("btnLandscape");
+  if (btn) {
+    btn.classList.toggle("primary", isRemoteLandscape);
+    btn.textContent = isRemoteLandscape ? "竖屏" : "横屏";
+  }
+  if (window.yxNative && window.yxNative.setLandscape) {
+    try { window.yxNative.setLandscape(isRemoteLandscape); } catch (e) {}
+  } else if (screen && screen.orientation) {
+    try {
+      if (isRemoteLandscape && screen.orientation.lock) screen.orientation.lock("landscape").catch(() => {});
+      else if (!isRemoteLandscape && screen.orientation.unlock) screen.orientation.unlock();
+    } catch (e) {}
+  }
+  setTimeout(() => updateVirtualCursor(curRatioX, curRatioY), 240);
+}
+
+function toggleKbdDrawer() {
+  kbdOpen = !kbdOpen;
+  const dr = document.getElementById("kbdDrawer");
+  const btn = document.getElementById("btnToggleKbd");
+  if (dr) dr.classList.toggle("open", kbdOpen);
+  if (btn) {
+    btn.classList.toggle("primary", kbdOpen);
+    btn.textContent = kbdOpen ? "⌨ 收起键盘" : "⌨ 展开键盘";
+  }
+}
+function toggleFnLayer() {
+  fnLayerOpen = !fnLayerOpen;
+  document.getElementById("kbdFnLayer").style.display = fnLayerOpen ? "block" : "none";
+  document.getElementById("kbdMainLayer").style.display = fnLayerOpen ? "none" : "block";
+  const b = document.getElementById("btnFnRow");
+  if (b) b.classList.toggle("mod-on", fnLayerOpen);
+}
+function toggleMod(m, btn) {
+  activeMods[m] = !activeMods[m];
+  if (btn) btn.classList.toggle("mod-on", !!activeMods[m]);
+}
+function sendVKey(k) {
+  const mods = Object.keys(activeMods).filter((x) => activeMods[x]);
+  remoteAction({ action: "send_key", key: k, mods: mods });
+  if (mods.length) {
+    activeMods = {};
+    document.querySelectorAll(".vk-btn[data-mod]").forEach((el) => el.classList.remove("mod-on"));
+  }
+  if (liveScreenOn) setTimeout(() => refreshScreen(), 150);
+}
+function sendKbdCombo(combo) {
+  activeMods = {};
+  document.querySelectorAll(".vk-btn[data-mod]").forEach((el) => el.classList.remove("mod-on"));
+  remoteAction({ action: "send_key", key: combo });
+  if (liveScreenOn) setTimeout(() => refreshScreen(), 150);
+}
+
+(function initScreenTouch() {
+  const box = document.getElementById("screenBox");
+  const img = document.getElementById("screenImg");
+  if (!box || !img) return;
+  let moved = false, startT = 0, lastAbsSend = 0, downFg = 1;
+  function mapPt(clientX, clientY) {
+    const ir = img.getBoundingClientRect();
+    const br = box.getBoundingClientRect();
+    if (ir.width < 10 || ir.height < 10) return null;
+    const rx = Math.max(0, Math.min(1, (clientX - ir.left) / ir.width));
+    const ry = Math.max(0, Math.min(1, (clientY - ir.top) / ir.height));
+    return { rx, ry, px: (ir.left - br.left) + rx * ir.width, py: (ir.top - br.top) + ry * ir.height };
+  }
+  box.addEventListener("touchstart", (e) => {
+    if (img.style.display === "none") return;
+    e.preventDefault();
+    downFg = e.touches.length;
+    moved = false;
+    startT = Date.now();
+    const p = mapPt(e.touches[0].clientX, e.touches[0].clientY);
+    if (p) {
+      updateVirtualCursor(p.rx, p.ry);
+      remoteAction({ action: "mouse_abs", xRatio: p.rx, yRatio: p.ry });
+    }
+  }, { passive: false });
+  box.addEventListener("touchmove", (e) => {
+    if (img.style.display === "none") return;
+    e.preventDefault();
+    moved = true;
+    const now = Date.now();
+    const p = mapPt(e.touches[0].clientX, e.touches[0].clientY);
+    if (p) {
+      updateVirtualCursor(p.rx, p.ry);
+      if (now - lastAbsSend > 28) {
+        lastAbsSend = now;
+        remoteAction({ action: "mouse_abs", xRatio: p.rx, yRatio: p.ry });
+      }
+    }
+  }, { passive: false });
+  box.addEventListener("touchend", (e) => {
+    if (img.style.display === "none") return;
+    if (!moved && Date.now() - startT < 320) {
+      const ch = e.changedTouches[0];
+      const p = ch ? mapPt(ch.clientX, ch.clientY) : null;
+      if (p) showCursorRipple(p.px, p.py);
+      remoteAction({ action: "mouse_click", button: downFg >= 2 ? "right" : "left" });
+      setTimeout(() => refreshScreen(), 180);
+    }
+  });
+})();
+
 (function initPad() {
   const pad = document.getElementById("touchpad");
   let lx = 0, ly = 0, mv = false, st = 0, fg = 0, adx = 0, ady = 0, ls = 0, sy0 = 0;
@@ -962,13 +1280,16 @@ function refreshScreen() { document.getElementById("screenBox").innerHTML = '<im
       lx = e.touches[0].clientX; ly = e.touches[0].clientY;
       if (Math.abs(dx) + Math.abs(dy) > 1.2) mv = true;
       adx += dx; ady += dy;
-      if (now - ls > 28 && (Math.abs(adx) >= 1 || Math.abs(ady) >= 1)) { remoteAction({ action: "mouse_move", dx: Math.round(adx), dy: Math.round(ady) }); adx = 0; ady = 0; ls = now; }
+      if (now - ls > 28 && (Math.abs(adx) >= 1 || Math.abs(ady) >= 1)) {
+        remoteAction({ action: "mouse_move", dx: Math.round(adx), dy: Math.round(ady) });
+        adx = 0; ady = 0; ls = now;
+      }
     } else if (e.touches.length === 2) {
       const sy = (e.touches[0].clientY + e.touches[1].clientY) / 2, dy = sy - sy0; sy0 = sy;
       if (Math.abs(dy) > 3) { mv = true; remoteAction({ action: "mouse_scroll", delta: Math.round(dy * 5) }); }
     }
   }, { passive: false });
-  pad.addEventListener("touchend", () => { if (!mv && Date.now() - st < 260) remoteAction({ action: "mouse_click", button: fg >= 2 ? "right" : "left" }); });
+  pad.addEventListener("touchend", () => { if (!mv && Date.now() - st < 260) { remoteAction({ action: "mouse_click", button: fg >= 2 ? "right" : "left" }); if (liveScreenOn) setTimeout(() => refreshScreen(), 180); } });
 })();
 
 async function loadFiles() { const j = await api("/api/transfer/list"); if (j.ok) renderFiles(j.files || []); }
