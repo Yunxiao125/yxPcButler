@@ -499,7 +499,7 @@ namespace YxPcButler
                         {
                             { "ok", true },
                             { "app", "yxPcButler" },
-                            { "version", "1.2.5" },
+                            { "version", "1.2.6" },
                             { "hostname", Environment.MachineName },
                             { "port", Port },
                         });
@@ -549,7 +549,7 @@ namespace YxPcButler
                         { "ok", true },
                         { "token", tok },
                         { "hostname", Environment.MachineName },
-                        { "version", "1.2.5" },
+                        { "version", "1.2.6" },
                     });
                     return;
                 }

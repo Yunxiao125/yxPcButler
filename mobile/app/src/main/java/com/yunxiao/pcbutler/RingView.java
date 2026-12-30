@@ -20,7 +20,14 @@ public class RingView extends View {
     private String subText = "";
     private boolean spinning = false;
     private float spinAngle = -90f;
+    private int trackColor = Color.rgb(228, 240, 245);
+    private int textColor = Color.rgb(8, 27, 34);
+    private int subColor = Color.rgb(90, 118, 128);
     private int accentColor = Color.rgb(0, 143, 160);
+    private int goodColor = Color.rgb(14, 159, 116);
+    private int warnColor = Color.rgb(217, 138, 24);
+    private int badColor = Color.rgb(220, 76, 76);
+    private boolean highIsGoodMode = false;
 
     public RingView(Context context) {
         super(context);
@@ -48,18 +55,32 @@ public class RingView extends View {
         subPaint.setTextAlign(Paint.Align.CENTER);
     }
 
+    public void applyTheme(ThemeHelper.Palette p) {
+        trackColor = p.surf2;
+        textColor = p.textStrong;
+        subColor = p.muted;
+        accentColor = p.accent;
+        goodColor = p.good;
+        warnColor = p.warn;
+        badColor = p.bad;
+        trackPaint.setColor(trackColor);
+        textPaint.setColor(textColor);
+        subPaint.setColor(subColor);
+        setData(percent, valueText, subText, highIsGoodMode);
+    }
+
     public void setData(float pct, String val, String sub, boolean highIsGood) {
         percent = Math.max(0f, Math.min(100f, pct));
         valueText = val != null ? val : "--";
         subText = sub != null ? sub : "";
+        highIsGoodMode = highIsGood;
+        int c;
         if (highIsGood) {
-            accentColor = percent >= 80 ? Color.rgb(14, 159, 116)
-                    : (percent >= 55 ? Color.rgb(217, 138, 24) : Color.rgb(220, 76, 76));
+            c = percent >= 80 ? goodColor : (percent >= 55 ? warnColor : badColor);
         } else {
-            accentColor = percent >= 90 ? Color.rgb(220, 76, 76)
-                    : (percent >= 75 ? Color.rgb(217, 138, 24) : Color.rgb(0, 143, 160));
+            c = percent >= 90 ? badColor : (percent >= 75 ? warnColor : accentColor);
         }
-        arcPaint.setColor(accentColor);
+        arcPaint.setColor(c);
         invalidate();
     }
 

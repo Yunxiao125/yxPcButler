@@ -2,6 +2,11 @@ package com.yunxiao.pcbutler;
 
 import android.Manifest;
 import android.app.ActivityManager;
+import android.app.AppOpsManager;
+import android.app.usage.StorageStats;
+import android.app.usage.StorageStatsManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -15,12 +20,19 @@ import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Process;
 import android.os.StatFs;
+import android.os.UserHandle;
+import android.os.storage.StorageManager;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.RandomAccessFile;
 import java.security.MessageDigest;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -78,6 +90,7 @@ public class PhoneAnalyzer {
         public long usedBytes;
         public long availBytes;
         public boolean fullAccessGranted;
+        public int scannedFiles;
         public List<StorageCategory> categories = new ArrayList<>();
     }
 
@@ -88,9 +101,21 @@ public class PhoneAnalyzer {
         public long modifiedMs;
     }
 
+    public static class LargeScanResult {
+        public int scannedFiles;
+        public boolean fullAccess;
+        public List<FileEntry> files = new ArrayList<>();
+    }
+
     public static class DupGroup {
         public long fileSize;
         public List<String> paths = new ArrayList<>();
+    }
+
+    public static class DupScanResult {
+        public int scannedFiles;
+        public boolean fullAccess;
+        public List<DupGroup> groups = new ArrayList<>();
     }
 
     public static class JunkCategory {
@@ -114,6 +139,7 @@ public class PhoneAnalyzer {
         public String appName;
         public String versionName;
         public long apkBytes;
+        public long totalBytes;
         public long installTime;
         public boolean isSystem;
         public boolean isSelf;
@@ -131,9 +157,21 @@ public class PhoneAnalyzer {
         if (hasFullStorageAccess(ctx)) return true;
         if (Build.VERSION.SDK_INT >= 33) {
             return ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
-                    || ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+                    || ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+                    || ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED;
         }
         return ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public static boolean hasUsageStatsAccess(Context ctx) {
+        if (Build.VERSION.SDK_INT < 26) return false;
+        try {
+            AppOpsManager appOps = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
+            int mode = appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.getPackageName());
+            return mode == AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public static PhoneStats getPhoneStats(Context ctx) {
@@ -233,87 +271,166 @@ public class PhoneAnalyzer {
         return res;
     }
 
+    // BFS traversal prioritizing user folders BEFORE Android/data/obb so large caches never starve user files
+    private interface FileVisitor {
+        void onFile(File f);
+    }
+
+    private static int walkSdcardPrioritized(FileVisitor visitor, int maxFiles) {
+        File root = Environment.getExternalStorageDirectory();
+        if (root == null || !root.exists()) return 0;
+
+        ArrayDeque<File> primaryQ = new ArrayDeque<>();
+        ArrayDeque<File> deferredQ = new ArrayDeque<>();
+        Set<String> seen = new HashSet<>();
+        int count = 0;
+
+        File[] top = root.listFiles();
+        if (top != null) {
+            for (File f : top) {
+                if (f.isDirectory()) {
+                    String low = f.getName().toLowerCase(Locale.US);
+                    if (low.equals("android") || low.startsWith(".")) deferredQ.add(f);
+                    else primaryQ.add(f);
+                } else {
+                    if (seen.add(f.getAbsolutePath())) {
+                        count++;
+                        visitor.onFile(f);
+                    }
+                }
+            }
+        }
+
+        count += drainQueue(primaryQ, seen, visitor, maxFiles - count, true);
+        if (count < maxFiles) {
+            count += drainQueue(deferredQ, seen, visitor, maxFiles - count, false);
+        }
+        return count;
+    }
+
+    private static int drainQueue(ArrayDeque<File> q, Set<String> seen, FileVisitor visitor, int budget, boolean skipHidden) {
+        int scanned = 0;
+        while (!q.isEmpty() && scanned < budget) {
+            File cur = q.poll();
+            if (cur == null) continue;
+            File[] children = cur.listFiles();
+            if (children == null) continue;
+            for (File f : children) {
+                if (scanned >= budget) break;
+                if (f.isDirectory()) {
+                    String name = f.getName();
+                    if (name.equals(".") || name.equals("..")) continue;
+                    if (skipHidden && name.startsWith(".")) continue;
+                    q.add(f);
+                } else {
+                    String abs = f.getAbsolutePath();
+                    if (seen.add(abs)) {
+                        scanned++;
+                        visitor.onFile(f);
+                    }
+                }
+            }
+        }
+        return scanned;
+    }
+
     public static StorageReport scanStorageBreakdown(Context ctx) {
-        StorageReport rep = new StorageReport();
+        final StorageReport rep = new StorageReport();
         rep.fullAccessGranted = hasFullStorageAccess(ctx);
         StatFs sf = new StatFs(Environment.getDataDirectory().getPath());
         rep.totalBytes = sf.getTotalBytes();
         rep.availBytes = sf.getAvailableBytes();
         rep.usedBytes = Math.max(0L, rep.totalBytes - rep.availBytes);
 
-        long imgB = 0, vidB = 0, audB = 0, docB = 0, apkB = 0;
-        int imgC = 0, vidC = 0, audC = 0, docC = 0, apkC = 0;
+        final long[] stats = new long[10]; // 0:imgB 1:imgC 2:vidB 3:vidC 4:audB 5:audC 6:docB 7:docC 8:apkB 9:apkC
 
         if (rep.fullAccessGranted) {
-            File root = Environment.getExternalStorageDirectory();
-            List<File> stack = new ArrayList<>();
-            if (root != null && root.exists()) stack.add(root);
-            int guard = 0;
-            while (!stack.isEmpty() && guard < 45000) {
-                File cur = stack.remove(stack.size() - 1);
-                File[] children = cur.listFiles();
-                if (children == null) continue;
-                for (File f : children) {
-                    guard++;
-                    if (f.isDirectory()) {
-                        String n = f.getName();
-                        if (!n.equals(".") && !n.equals("..")) stack.add(f);
-                    } else {
-                        long sz = f.length();
-                        String ext = extOf(f.getName());
-                        if (isImg(ext)) { imgB += sz; imgC++; }
-                        else if (isVid(ext)) { vidB += sz; vidC++; }
-                        else if (isAud(ext)) { audB += sz; audC++; }
-                        else if ("apk".equals(ext) || "apks".equals(ext) || "xapk".equals(ext)) { apkB += sz; apkC++; }
-                        else if (isDoc(ext)) { docB += sz; docC++; }
-                    }
+            rep.scannedFiles = walkSdcardPrioritized(new FileVisitor() {
+                @Override public void onFile(File f) {
+                    long sz = f.length();
+                    String ext = extOf(f.getName());
+                    if (isImg(ext)) { stats[0] += sz; stats[1]++; }
+                    else if (isVid(ext)) { stats[2] += sz; stats[3]++; }
+                    else if (isAud(ext)) { stats[4] += sz; stats[5]++; }
+                    else if ("apk".equals(ext) || "apks".equals(ext) || "xapk".equals(ext)) { stats[8] += sz; stats[9]++; }
+                    else if (isDoc(ext)) { stats[6] += sz; stats[7]++; }
                 }
-            }
+            }, 220000);
         } else {
-            long[] imgR = queryMediaSum(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
-            imgB = imgR[0]; imgC = (int) imgR[1];
-            long[] vidR = queryMediaSum(ctx, MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
-            vidB = vidR[0]; vidC = (int) vidR[1];
-            long[] audR = queryMediaSum(ctx, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI);
-            audB = audR[0]; audC = (int) audR[1];
+            final Set<String> seenPaths = new HashSet<>();
+            scanMediaFilesUri(ctx, MediaStore.Files.getContentUri("external"), seenPaths, stats, null, 0L);
+            if (stats[0] == 0 && stats[2] == 0 && stats[4] == 0) {
+                scanMediaFilesUri(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, seenPaths, stats, null, 0L);
+                scanMediaFilesUri(ctx, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, seenPaths, stats, null, 0L);
+                scanMediaFilesUri(ctx, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, seenPaths, stats, null, 0L);
+            }
+            rep.scannedFiles = seenPaths.size();
         }
 
-        long known = imgB + vidB + audB + docB + apkB;
+        long known = stats[0] + stats[2] + stats[4] + stats[6] + stats[8];
         long other = Math.max(0L, rep.usedBytes - known);
-        rep.categories.add(new StorageCategory("img", "图片与相册", imgB, imgC, 0xFF008FA0));
-        rep.categories.add(new StorageCategory("vid", "视频与录屏", vidB, vidC, 0xFF0078D4));
-        rep.categories.add(new StorageCategory("aud", "音频与录音", audB, audC, 0xFF0E9F74));
-        rep.categories.add(new StorageCategory("doc", "文档与压缩包", docB, docC, 0xFFD98A18));
-        rep.categories.add(new StorageCategory("apk", "APK 安装包", apkB, apkC, 0xFFDC4C4C));
+        rep.categories.add(new StorageCategory("img", "图片与相册", stats[0], (int) stats[1], 0xFF008FA0));
+        rep.categories.add(new StorageCategory("vid", "视频与录屏", stats[2], (int) stats[3], 0xFF0078D4));
+        rep.categories.add(new StorageCategory("aud", "音频与录音", stats[4], (int) stats[5], 0xFF0E9F74));
+        rep.categories.add(new StorageCategory("doc", "文档与压缩包", stats[6], (int) stats[7], 0xFFD98A18));
+        rep.categories.add(new StorageCategory("apk", "APK 安装包", stats[8], (int) stats[9], 0xFFDC4C4C));
         rep.categories.add(new StorageCategory("sys", "应用数据与系统", other, 0, 0xFF5A7680));
         return rep;
     }
 
-    private static long[] queryMediaSum(Context ctx, Uri uri) {
-        long sum = 0L;
-        int cnt = 0;
+    private static void scanMediaFilesUri(Context ctx, Uri uri, Set<String> seen, long[] stats, List<FileEntry> outEntries, long minBytes) {
         Cursor c = null;
         try {
-            c = ctx.getContentResolver().query(uri, new String[]{ MediaStore.MediaColumns.SIZE }, null, null, null);
+            String[] cols = new String[]{
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.DATA,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.DATE_MODIFIED
+            };
+            String sel = minBytes > 0 ? (MediaStore.MediaColumns.SIZE + ">=?") : null;
+            String[] args = minBytes > 0 ? new String[]{ String.valueOf(minBytes) } : null;
+            c = ctx.getContentResolver().query(uri, cols, sel, args, null);
             if (c != null) {
-                int idx = c.getColumnIndex(MediaStore.MediaColumns.SIZE);
                 while (c.moveToNext()) {
-                    if (idx >= 0) sum += Math.max(0L, c.getLong(idx));
-                    cnt++;
+                    String name = c.getString(0);
+                    String path = c.getString(1);
+                    long sz = Math.max(0L, c.getLong(2));
+                    long mod = Math.max(0L, c.getLong(3)) * 1000L;
+                    String key = path != null ? path : (name + "|" + sz);
+                    if (!seen.add(key)) continue;
+
+                    if (stats != null) {
+                        String ext = extOf(name != null ? name : (path != null ? path : ""));
+                        if (isImg(ext)) { stats[0] += sz; stats[1]++; }
+                        else if (isVid(ext)) { stats[2] += sz; stats[3]++; }
+                        else if (isAud(ext)) { stats[4] += sz; stats[5]++; }
+                        else if ("apk".equals(ext) || "apks".equals(ext) || "xapk".equals(ext)) { stats[8] += sz; stats[9]++; }
+                        else if (isDoc(ext)) { stats[6] += sz; stats[7]++; }
+                    }
+                    if (outEntries != null && path != null && sz >= minBytes) {
+                        File f = new File(path);
+                        if (f.exists()) {
+                            FileEntry fe = new FileEntry();
+                            fe.name = name != null ? name : f.getName();
+                            fe.path = path;
+                            fe.sizeBytes = sz;
+                            fe.modifiedMs = mod;
+                            outEntries.add(fe);
+                        }
+                    }
                 }
             }
         } catch (Exception ignored) {
         } finally {
             if (c != null) c.close();
         }
-        return new long[]{ sum, cnt };
     }
 
     public static List<JunkCategory> scanJunk(Context ctx) {
-        JunkCategory catCache = new JunkCategory("cache", "应用自身与 WebView 缓存", "安全清理临时渲染缓存与过期图片缓存", true);
-        JunkCategory catApk = new JunkCategory("apk", "冗余 APK 安装包", "下载目录与存储中的安装残留包 (.apk)", true);
-        JunkCategory catTemp = new JunkCategory("temp", "临时日志与缩略图缓存", ".tmp / .log / .bak 与相册旧缩略图", true);
-        JunkCategory catEmpty = new JunkCategory("empty", "空文件夹与 0 字节残余", "清理占目录项的无用空目录和空文件", true);
+        final JunkCategory catCache = new JunkCategory("cache", "应用自身与渲染缓存", "安全清理临时 WebView 与应用缓存", true);
+        final JunkCategory catApk = new JunkCategory("apk", "冗余 APK 安装包", "下载目录、微信/QQ等保留的 .apk/.xapk", true);
+        final JunkCategory catTemp = new JunkCategory("temp", "临时日志、缓存与缩略图", ".tmp / .log / .bak / xlog 与 .thumbnails", true);
+        final JunkCategory catEmpty = new JunkCategory("empty", "空文件夹与 0 字节残余", "清理无用空目录及损坏的 0 字节文件", true);
 
         collectCachePaths(ctx.getCacheDir(), catCache);
         if (ctx.getExternalCacheDir() != null) collectCachePaths(ctx.getExternalCacheDir(), catCache);
@@ -321,7 +438,47 @@ public class PhoneAnalyzer {
         if (hasFullStorageAccess(ctx)) {
             File root = Environment.getExternalStorageDirectory();
             if (root != null && root.exists()) {
-                scanExternalJunkRecursive(root, catApk, catTemp, catEmpty, 0);
+                ArrayDeque<File> q = new ArrayDeque<>();
+                q.add(root);
+                int visited = 0;
+                while (!q.isEmpty() && visited < 180000) {
+                    File cur = q.poll();
+                    if (cur == null) continue;
+                    File[] children = cur.listFiles();
+                    if (children == null) continue;
+                    if (children.length == 0 && !cur.equals(root)) {
+                        String p = cur.getAbsolutePath();
+                        String lowP = p.toLowerCase(Locale.US);
+                        if (!lowP.endsWith("/dcim") && !lowP.endsWith("/download") && !lowP.endsWith("/pictures") && !lowP.endsWith("/movies") && !lowP.endsWith("/music")) {
+                            catEmpty.paths.add(p);
+                        }
+                        continue;
+                    }
+                    for (File f : children) {
+                        visited++;
+                        String name = f.getName();
+                        String low = name.toLowerCase(Locale.US);
+                        if (f.isDirectory()) {
+                            if (low.equals("android")) continue;
+                            if (low.equals(".thumbnails") || low.equals("thumbnails") || low.equals("xlog") || low.equals("logs") || low.equals("temp") || low.equals("tmp")) {
+                                addDirFilesToJunk(f, catTemp, 0);
+                            } else {
+                                q.add(f);
+                            }
+                        } else {
+                            long sz = f.length();
+                            if (sz == 0) {
+                                catEmpty.paths.add(f.getAbsolutePath());
+                            } else if (low.endsWith(".apk") || low.endsWith(".apks") || low.endsWith(".xapk")) {
+                                catApk.bytes += sz;
+                                catApk.paths.add(f.getAbsolutePath());
+                            } else if (low.endsWith(".tmp") || low.endsWith(".log") || low.endsWith(".bak") || low.endsWith(".chk") || low.endsWith(".crdownload") || low.startsWith("~")) {
+                                catTemp.bytes += sz;
+                                catTemp.paths.add(f.getAbsolutePath());
+                            }
+                        }
+                    }
+                }
             }
         }
         return Arrays.asList(catCache, catApk, catTemp, catEmpty);
@@ -340,44 +497,8 @@ public class PhoneAnalyzer {
         }
     }
 
-    private static void scanExternalJunkRecursive(File dir, JunkCategory catApk, JunkCategory catTemp, JunkCategory catEmpty, int depth) {
-        if (depth > 8) return;
-        File[] children = dir.listFiles();
-        if (children == null) return;
-        if (children.length == 0 && depth >= 1) {
-            String p = dir.getAbsolutePath();
-            if (!p.endsWith("/DCIM") && !p.endsWith("/Download") && !p.endsWith("/Pictures")) {
-                catEmpty.paths.add(p);
-            }
-            return;
-        }
-        for (File f : children) {
-            if (catApk.paths.size() + catTemp.paths.size() + catEmpty.paths.size() > 6000) return;
-            String name = f.getName();
-            String low = name.toLowerCase(Locale.US);
-            if (f.isDirectory()) {
-                if (low.equals(".thumbnails") || low.equals("temp") || low.equals("tmp")) {
-                    addDirFilesToJunk(f, catTemp, 0);
-                } else if (!low.equals("android") || depth == 0) {
-                    scanExternalJunkRecursive(f, catApk, catTemp, catEmpty, depth + 1);
-                }
-            } else {
-                long sz = f.length();
-                if (sz == 0) {
-                    catEmpty.paths.add(f.getAbsolutePath());
-                } else if (low.endsWith(".apk") || low.endsWith(".apks") || low.endsWith(".xapk")) {
-                    catApk.bytes += sz;
-                    catApk.paths.add(f.getAbsolutePath());
-                } else if (low.endsWith(".tmp") || low.endsWith(".log") || low.endsWith(".bak") || low.endsWith(".chk") || low.startsWith("~")) {
-                    catTemp.bytes += sz;
-                    catTemp.paths.add(f.getAbsolutePath());
-                }
-            }
-        }
-    }
-
     private static void addDirFilesToJunk(File dir, JunkCategory cat, int d) {
-        if (d > 4) return;
+        if (d > 5) return;
         File[] list = dir.listFiles();
         if (list == null) return;
         for (File f : list) {
@@ -420,82 +541,57 @@ public class PhoneAnalyzer {
         return new long[]{ deleted, freed };
     }
 
-    public static List<FileEntry> scanLargeFiles(Context ctx, long minBytes) {
-        List<FileEntry> out = new ArrayList<>();
-        if (hasFullStorageAccess(ctx)) {
-            File root = Environment.getExternalStorageDirectory();
-            List<File> stack = new ArrayList<>();
-            if (root != null && root.exists()) stack.add(root);
-            int visited = 0;
-            while (!stack.isEmpty() && visited < 45000) {
-                File cur = stack.remove(stack.size() - 1);
-                File[] children = cur.listFiles();
-                if (children == null) continue;
-                for (File f : children) {
-                    visited++;
-                    if (f.isDirectory()) stack.add(f);
-                    else if (f.length() >= minBytes) {
-                        FileEntry fe = new FileEntry();
-                        fe.name = f.getName();
-                        fe.path = f.getAbsolutePath();
-                        fe.sizeBytes = f.length();
-                        fe.modifiedMs = f.lastModified();
-                        out.add(fe);
+    public static LargeScanResult scanLargeFiles(Context ctx, final long minBytes) {
+        final LargeScanResult res = new LargeScanResult();
+        res.fullAccess = hasFullStorageAccess(ctx);
+        final Set<String> seenPaths = new HashSet<>();
+
+        if (res.fullAccess) {
+            res.scannedFiles = walkSdcardPrioritized(new FileVisitor() {
+                @Override public void onFile(File f) {
+                    long sz = f.length();
+                    if (sz >= minBytes) {
+                        String p = f.getAbsolutePath();
+                        if (seenPaths.add(p)) {
+                            FileEntry fe = new FileEntry();
+                            fe.name = f.getName();
+                            fe.path = p;
+                            fe.sizeBytes = sz;
+                            fe.modifiedMs = f.lastModified();
+                            res.files.add(fe);
+                        }
                     }
                 }
+            }, 220000);
+        } else {
+            List<FileEntry> tmp = new ArrayList<>();
+            scanMediaFilesUri(ctx, MediaStore.Files.getContentUri("external"), seenPaths, null, tmp, minBytes);
+            scanMediaFilesUri(ctx, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, seenPaths, null, tmp, minBytes);
+            scanMediaFilesUri(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, seenPaths, null, tmp, minBytes);
+            if (Build.VERSION.SDK_INT >= 29) {
+                scanMediaFilesUri(ctx, MediaStore.Downloads.EXTERNAL_CONTENT_URI, seenPaths, null, tmp, minBytes);
             }
-        } else if (hasMediaReadAccess(ctx)) {
-            scanMediaLarge(ctx, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, minBytes, out);
-            scanMediaLarge(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, minBytes, out);
+            res.files.addAll(tmp);
+            res.scannedFiles = seenPaths.size();
         }
-        Collections.sort(out, new Comparator<FileEntry>() {
+
+        Collections.sort(res.files, new Comparator<FileEntry>() {
             @Override public int compare(FileEntry a, FileEntry b) { return Long.compare(b.sizeBytes, a.sizeBytes); }
         });
-        return out.size() > 80 ? out.subList(0, 80) : out;
-    }
-
-    private static void scanMediaLarge(Context ctx, Uri uri, long minBytes, List<FileEntry> out) {
-        Cursor c = null;
-        try {
-            c = ctx.getContentResolver().query(uri,
-                    new String[]{ MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED },
-                    MediaStore.MediaColumns.SIZE + ">=?", new String[]{ String.valueOf(minBytes) }, null);
-            if (c != null) {
-                while (c.moveToNext()) {
-                    String path = c.getString(1);
-                    if (path == null) continue;
-                    FileEntry fe = new FileEntry();
-                    fe.name = c.getString(0);
-                    fe.path = path;
-                    fe.sizeBytes = c.getLong(2);
-                    fe.modifiedMs = c.getLong(3) * 1000L;
-                    out.add(fe);
-                }
-            }
-        } catch (Exception ignored) {
-        } finally {
-            if (c != null) c.close();
+        if (res.files.size() > 150) {
+            res.files = new ArrayList<>(res.files.subList(0, 150));
         }
+        return res;
     }
 
-    public static List<DupGroup> scanDuplicates(Context ctx, long minBytes) {
-        List<DupGroup> result = new ArrayList<>();
-        if (!hasFullStorageAccess(ctx)) return result;
+    public static DupScanResult scanDuplicates(Context ctx, final long minBytes) {
+        final DupScanResult res = new DupScanResult();
+        res.fullAccess = hasFullStorageAccess(ctx);
+        final Map<Long, List<File>> bySize = new HashMap<>();
 
-        Map<Long, List<File>> bySize = new HashMap<>();
-        File root = Environment.getExternalStorageDirectory();
-        List<File> stack = new ArrayList<>();
-        if (root != null && root.exists()) stack.add(root);
-        int visited = 0;
-        while (!stack.isEmpty() && visited < 40000) {
-            File cur = stack.remove(stack.size() - 1);
-            File[] children = cur.listFiles();
-            if (children == null) continue;
-            for (File f : children) {
-                visited++;
-                if (f.isDirectory()) {
-                    if (!"Android".equals(f.getName())) stack.add(f);
-                } else {
+        if (res.fullAccess) {
+            res.scannedFiles = walkSdcardPrioritized(new FileVisitor() {
+                @Override public void onFile(File f) {
                     long sz = f.length();
                     if (sz >= minBytes) {
                         List<File> bucket = bySize.get(sz);
@@ -503,37 +599,146 @@ public class PhoneAnalyzer {
                         bucket.add(f);
                     }
                 }
+            }, 220000);
+        } else {
+            Set<String> seenPaths = new HashSet<>();
+            List<FileEntry> allEntries = new ArrayList<>();
+            scanMediaFilesUri(ctx, MediaStore.Files.getContentUri("external"), seenPaths, null, allEntries, minBytes);
+            scanMediaFilesUri(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, seenPaths, null, allEntries, minBytes);
+            scanMediaFilesUri(ctx, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, seenPaths, null, allEntries, minBytes);
+            scanMediaFilesUri(ctx, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, seenPaths, null, allEntries, minBytes);
+            res.scannedFiles = seenPaths.size();
+            for (FileEntry fe : allEntries) {
+                File f = new File(fe.path);
+                if (!f.exists() || !f.canRead()) continue;
+                List<File> bucket = bySize.get(fe.sizeBytes);
+                if (bucket == null) { bucket = new ArrayList<>(); bySize.put(fe.sizeBytes, bucket); }
+                bucket.add(f);
             }
         }
 
         for (Map.Entry<Long, List<File>> entry : bySize.entrySet()) {
             List<File> cand = entry.getValue();
             if (cand.size() < 2) continue;
-            Map<String, List<String>> byHash = new HashMap<>();
+
+            // Fast partial fingerprint before full SHA-256
+            Map<String, List<File>> byQuick = new HashMap<>();
             for (File f : cand) {
-                String h = sha256File(f);
-                if (h == null) continue;
-                List<String> g = byHash.get(h);
-                if (g == null) { g = new ArrayList<>(); byHash.put(h, g); }
-                g.add(f.getAbsolutePath());
+                String q = quickFingerprint(f);
+                if (q == null) continue;
+                List<File> b = byQuick.get(q);
+                if (b == null) { b = new ArrayList<>(); byQuick.put(q, b); }
+                b.add(f);
             }
-            for (List<String> paths : byHash.values()) {
-                if (paths.size() >= 2) {
-                    DupGroup dg = new DupGroup();
-                    dg.fileSize = entry.getKey();
-                    dg.paths.addAll(paths);
-                    result.add(dg);
+
+            for (List<File> qc : byQuick.values()) {
+                if (qc.size() < 2) continue;
+                Map<String, List<String>> byFull = new HashMap<>();
+                for (File f : qc) {
+                    String h = sha256File(f);
+                    if (h == null) continue;
+                    List<String> g = byFull.get(h);
+                    if (g == null) { g = new ArrayList<>(); byFull.put(h, g); }
+                    g.add(f.getAbsolutePath());
+                }
+                for (List<String> paths : byFull.values()) {
+                    if (paths.size() >= 2) {
+                        DupGroup dg = new DupGroup();
+                        dg.fileSize = entry.getKey();
+                        dg.paths.addAll(paths);
+                        res.groups.add(dg);
+                    }
                 }
             }
         }
-        Collections.sort(result, new Comparator<DupGroup>() {
+
+        Collections.sort(res.groups, new Comparator<DupGroup>() {
             @Override public int compare(DupGroup a, DupGroup b) {
                 long wa = a.fileSize * (a.paths.size() - 1);
                 long wb = b.fileSize * (b.paths.size() - 1);
                 return Long.compare(wb, wa);
             }
         });
-        return result;
+        return res;
+    }
+
+    public static String openFileDirectory(Context ctx, String filePath) {
+        if (filePath == null || filePath.isEmpty()) return "路径无效";
+        File target = new File(filePath);
+        File dir = target.isDirectory() ? target : target.getParentFile();
+        if (dir == null || !dir.exists()) return "目录不存在: " + filePath;
+
+        try {
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("folder", dir.getAbsolutePath()));
+        } catch (Exception ignored) { }
+
+        // 1. Try standard DocumentsUI with externalstorage document URI (Android 8+)
+        try {
+            String extRoot = Environment.getExternalStorageDirectory().getAbsolutePath();
+            String dirAbs = dir.getAbsolutePath();
+            if (dirAbs.startsWith(extRoot)) {
+                String rel = dirAbs.substring(extRoot.length()).replaceAll("^/+", "");
+                Uri docUri = Uri.parse("content://com.android.externalstorage.documents/document/" + Uri.encode("primary:" + rel));
+                Intent docIntent = new Intent(Intent.ACTION_VIEW);
+                docIntent.setDataAndType(docUri, "vnd.android.document/directory");
+                docIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (docIntent.resolveActivity(ctx.getPackageManager()) != null) {
+                    ctx.startActivity(docIntent);
+                    return "已打开文件夹：" + dir.getName();
+                }
+            }
+        } catch (Exception ignored) { }
+
+        // 2. Try FileProvider resource/folder intent supported by many Android file managers
+        try {
+            Uri dirUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", dir);
+            Intent folderIntent = new Intent(Intent.ACTION_VIEW);
+            folderIntent.setDataAndType(dirUri, "resource/folder");
+            folderIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (folderIntent.resolveActivity(ctx.getPackageManager()) != null) {
+                ctx.startActivity(folderIntent);
+                return "已打开目录：" + dir.getName();
+            }
+        } catch (Exception ignored) { }
+
+        // 3. Try DocumentsContract INITIAL_URI with system file picker
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                String extRoot = Environment.getExternalStorageDirectory().getAbsolutePath();
+                String dirAbs = dir.getAbsolutePath();
+                if (dirAbs.startsWith(extRoot)) {
+                    String rel = dirAbs.substring(extRoot.length()).replaceAll("^/+", "");
+                    Uri docUri = Uri.parse("content://com.android.externalstorage.documents/document/" + Uri.encode("primary:" + rel));
+                    Intent browse = new Intent("android.provider.action.BROWSE");
+                    browse.setData(docUri);
+                    browse.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (browse.resolveActivity(ctx.getPackageManager()) != null) {
+                        ctx.startActivity(browse);
+                        return "已打开目录：" + dir.getName();
+                    }
+                    Intent tree = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    tree.putExtra(DocumentsContract.EXTRA_INITIAL_URI, docUri);
+                    tree.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (tree.resolveActivity(ctx.getPackageManager()) != null) {
+                        ctx.startActivity(tree);
+                        return "已定位至目录：" + dir.getName();
+                    }
+                }
+            } catch (Exception ignored) { }
+        }
+
+        // 4. Fallback: view file via FileProvider chooser
+        try {
+            Uri fileUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", target);
+            Intent viewFile = new Intent(Intent.ACTION_VIEW);
+            viewFile.setDataAndType(fileUri, "*/*");
+            viewFile.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(Intent.createChooser(viewFile, "位置: " + dir.getAbsolutePath()));
+            return "目录路径已复制：" + dir.getAbsolutePath();
+        } catch (Exception e) {
+            return "路径已复制到剪贴板：" + dir.getAbsolutePath();
+        }
     }
 
     public static List<AppEntry> loadInstalledApps(Context ctx) {
@@ -542,6 +747,14 @@ public class PhoneAnalyzer {
         List<ApplicationInfo> raw = pm.getInstalledApplications(0);
         List<AppEntry> list = new ArrayList<>(raw.size());
         Set<String> seen = new HashSet<>();
+
+        StorageStatsManager ssm = null;
+        UserHandle userHandle = null;
+        boolean canUsage = hasUsageStatsAccess(ctx);
+        if (canUsage && Build.VERSION.SDK_INT >= 26) {
+            ssm = (StorageStatsManager) ctx.getSystemService(Context.STORAGE_STATS_SERVICE);
+            userHandle = Process.myUserHandle();
+        }
 
         for (ApplicationInfo ai : raw) {
             if (!seen.add(ai.packageName)) continue;
@@ -566,11 +779,19 @@ public class PhoneAnalyzer {
                 }
             }
             e.apkBytes = sz;
+            e.totalBytes = sz;
+            if (ssm != null && Build.VERSION.SDK_INT >= 26) {
+                try {
+                    StorageStats st = ssm.queryStatsForPackage(StorageManager.UUID_DEFAULT, ai.packageName, userHandle);
+                    long tot = st.getAppBytes() + st.getDataBytes() + st.getCacheBytes();
+                    if (tot > 0) e.totalBytes = tot;
+                } catch (Exception ignored) { }
+            }
             try { e.icon = pm.getApplicationIcon(ai); } catch (Exception ignored) { }
             list.add(e);
         }
         Collections.sort(list, new Comparator<AppEntry>() {
-            @Override public int compare(AppEntry a, AppEntry b) { return Long.compare(b.apkBytes, a.apkBytes); }
+            @Override public int compare(AppEntry a, AppEntry b) { return Long.compare(b.totalBytes, a.totalBytes); }
         });
         return list;
     }
@@ -600,6 +821,30 @@ public class PhoneAnalyzer {
         return freed;
     }
 
+    private static String quickFingerprint(File f) {
+        long len = f.length();
+        try (RandomAccessFile raf = new RandomAccessFile(f, "r")) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[16384];
+            int n = raf.read(buf);
+            if (n > 0) md.update(buf, 0, n);
+            if (len > 32768) {
+                raf.seek(len / 2);
+                n = raf.read(buf);
+                if (n > 0) md.update(buf, 0, n);
+                raf.seek(len - 16384);
+                n = raf.read(buf);
+                if (n > 0) md.update(buf, 0, n);
+            }
+            byte[] d = md.digest();
+            StringBuilder sb = new StringBuilder(64);
+            for (byte b : d) sb.append(String.format(Locale.US, "%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static String sha256File(File f) {
         try (FileInputStream fis = new FileInputStream(f)) {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -617,8 +862,8 @@ public class PhoneAnalyzer {
         int dot = name.lastIndexOf('.');
         return dot >= 0 ? name.substring(dot + 1).toLowerCase(Locale.US) : "";
     }
-    private static boolean isImg(String e) { return e.equals("jpg") || e.equals("jpeg") || e.equals("png") || e.equals("webp") || e.equals("gif") || e.equals("heic"); }
-    private static boolean isVid(String e) { return e.equals("mp4") || e.equals("mkv") || e.equals("mov") || e.equals("avi") || e.equals("webm"); }
+    private static boolean isImg(String e) { return e.equals("jpg") || e.equals("jpeg") || e.equals("png") || e.equals("webp") || e.equals("gif") || e.equals("heic") || e.equals("dng"); }
+    private static boolean isVid(String e) { return e.equals("mp4") || e.equals("mkv") || e.equals("mov") || e.equals("avi") || e.equals("webm") || e.equals("flv"); }
     private static boolean isAud(String e) { return e.equals("mp3") || e.equals("flac") || e.equals("wav") || e.equals("aac") || e.equals("m4a") || e.equals("ogg"); }
-    private static boolean isDoc(String e) { return e.equals("pdf") || e.equals("doc") || e.equals("docx") || e.equals("xls") || e.equals("xlsx") || e.equals("ppt") || e.equals("pptx") || e.equals("zip") || e.equals("rar") || e.equals("7z") || e.equals("txt"); }
+    private static boolean isDoc(String e) { return e.equals("pdf") || e.equals("doc") || e.equals("docx") || e.equals("xls") || e.equals("xlsx") || e.equals("ppt") || e.equals("pptx") || e.equals("zip") || e.equals("rar") || e.equals("7z") || e.equals("txt") || e.equals("tar") || e.equals("gz"); }
 }

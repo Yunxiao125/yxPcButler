@@ -1,19 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootHub"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/yx_bg"
     android:orientation="vertical">
 
-    <!-- Top Brand Header -->
+    <!-- Top Brand Header + Theme Switch + Quick PC Switch -->
     <LinearLayout
+        android:id="@+id/topHeaderBar"
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="54dp"
         android:background="@color/yx_bar"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingLeft="14dp"
-        android:paddingRight="14dp">
+        android:paddingLeft="12dp"
+        android:paddingRight="12dp">
 
         <ImageView
             android:layout_width="32dp"
@@ -24,41 +26,72 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
+            android:layout_marginStart="9dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
             <TextView
+                android:id="@+id/tvTopTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="云霄手机管家"
                 android:textColor="@color/yx_text_strong"
-                android:textSize="16sp"
+                android:textSize="15.5sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvTopSub"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="本机体检清理 · 电脑无线互联 v1.2.5"
+                android:text="本机管家 · 电脑互联 v1.2.6"
                 android:textColor="@color/yx_muted"
-                android:textSize="11sp" />
+                android:textSize="10.5sp" />
         </LinearLayout>
+
+        <Button
+            android:id="@+id/btnThemeCycle"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_secondary_btn"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingLeft="10dp"
+            android:paddingTop="0dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="0dp"
+            android:stateListAnimator="@null"
+            android:text="圣白"
+            android:textAllCaps="false"
+            android:textColor="@color/yx_teal"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnTopQuickPc"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="32dp"
             android:background="@drawable/bg_secondary_btn"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
             android:paddingLeft="10dp"
+            android:paddingTop="0dp"
             android:paddingRight="10dp"
+            android:paddingBottom="0dp"
+            android:stateListAnimator="@null"
             android:text="连电脑"
+            android:textAllCaps="false"
             android:textColor="@color/yx_teal"
             android:textSize="11.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
     <View
+        android:id="@+id/divTop"
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="@color/yx_border" />
@@ -69,7 +102,7 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <!-- TAB 1: 手机体检 (Phone Overview & Boost) -->
+        <!-- TAB 1: 手机体检 -->
         <ScrollView
             android:id="@+id/tabPhoneHome"
             android:layout_width="match_parent"
@@ -82,7 +115,6 @@
                 android:orientation="vertical"
                 android:padding="14dp">
 
-                <!-- Live Online PC Quick Banner (shown when paired PC is reachable) -->
                 <LinearLayout
                     android:id="@+id/cardOnlinePc"
                     android:layout_width="match_parent"
@@ -127,8 +159,8 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- Phone Health Hero -->
                 <LinearLayout
+                    android:id="@+id/cardPhoneHero"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card"
@@ -252,7 +284,12 @@
                         android:layout_height="44dp"
                         android:layout_marginTop="14dp"
                         android:background="@drawable/bg_primary_btn"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minHeight="0dp"
+                        android:stateListAnimator="@null"
                         android:text="一键加速手机内存"
+                        android:textAllCaps="false"
                         android:textColor="#FFFFFF"
                         android:textSize="14.5sp"
                         android:textStyle="bold" />
@@ -268,7 +305,6 @@
                         android:textSize="11.5sp" />
                 </LinearLayout>
 
-                <!-- Feature Quick Cards -->
                 <LinearLayout
                     android:id="@+id/entryPhoneClean"
                     android:layout_width="match_parent"
@@ -393,7 +429,7 @@
             </LinearLayout>
         </ScrollView>
 
-        <!-- TAB 2: 空间检测 (Storage Breakdown, Large Files & Duplicates) -->
+        <!-- TAB 2: 空间检测 -->
         <ScrollView
             android:id="@+id/tabPhoneStorage"
             android:layout_width="match_parent"
@@ -418,10 +454,11 @@
                     android:padding="12dp">
 
                     <TextView
+                        android:id="@+id/tvStoragePermHint"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="授权「所有文件访问」后，可全面检测全盘大文件、重复文件与残留安装包"
+                        android:text="授权「所有文件访问」后，可全面扫描下载、微信/QQ、压缩包及全盘重复文件"
                         android:textColor="@color/yx_text_strong"
                         android:textSize="12sp" />
 
@@ -431,15 +468,24 @@
                         android:layout_height="34dp"
                         android:layout_marginStart="8dp"
                         android:background="@drawable/bg_primary_btn"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minWidth="68dp"
+                        android:minHeight="0dp"
+                        android:paddingLeft="12dp"
+                        android:paddingTop="0dp"
+                        android:paddingRight="12dp"
+                        android:paddingBottom="0dp"
+                        android:stateListAnimator="@null"
                         android:text="去授权"
+                        android:textAllCaps="false"
                         android:textColor="#FFFFFF"
                         android:textSize="12sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/cardStorageBreakdown"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card"
@@ -466,9 +512,17 @@
                             android:layout_width="wrap_content"
                             android:layout_height="32dp"
                             android:background="@drawable/bg_secondary_btn"
-                            android:paddingLeft="10dp"
-                            android:paddingRight="10dp"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"
+                            android:paddingLeft="12dp"
+                            android:paddingTop="0dp"
+                            android:paddingRight="12dp"
+                            android:paddingBottom="0dp"
+                            android:stateListAnimator="@null"
                             android:text="重新检测"
+                            android:textAllCaps="false"
                             android:textColor="@color/yx_teal"
                             android:textSize="12sp" />
                     </LinearLayout>
@@ -495,13 +549,21 @@
                         android:layout_height="38dp"
                         android:layout_marginTop="10dp"
                         android:background="@drawable/bg_secondary_btn"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minHeight="0dp"
+                        android:paddingTop="0dp"
+                        android:paddingBottom="0dp"
+                        android:stateListAnimator="@null"
                         android:text="打开系统存储清理页（查看全部应用数据）"
+                        android:textAllCaps="false"
                         android:textColor="@color/yx_teal"
                         android:textSize="12.5sp" />
                 </LinearLayout>
 
                 <!-- Large files & Duplicates -->
                 <LinearLayout
+                    android:id="@+id/cardStorageTools"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
@@ -509,52 +571,106 @@
                     android:orientation="vertical"
                     android:padding="14dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="大文件与重复文件定位"
-                        android:textColor="@color/yx_text_strong"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="大文件定位与重复去重"
+                            android:textColor="@color/yx_text_strong"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnLargeThresh"
+                            android:layout_width="wrap_content"
+                            android:layout_height="30dp"
+                            android:background="@drawable/bg_secondary_btn"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"
+                            android:paddingLeft="10dp"
+                            android:paddingTop="0dp"
+                            android:paddingRight="10dp"
+                            android:paddingBottom="0dp"
+                            android:stateListAnimator="@null"
+                            android:text="大文件阈值 ≥1MB"
+                            android:textAllCaps="false"
+                            android:textColor="@color/yx_teal"
+                            android:textSize="11.5sp" />
+                    </LinearLayout>
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="10dp"
                         android:orientation="horizontal">
 
                         <Button
                             android:id="@+id/btnScanPhoneLarge"
                             android:layout_width="0dp"
                             android:layout_height="40dp"
-                            android:layout_marginEnd="5dp"
+                            android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_primary_btn"
-                            android:text="扫描大文件(≥10MB)"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:minHeight="0dp"
+                            android:paddingLeft="8dp"
+                            android:paddingTop="0dp"
+                            android:paddingRight="8dp"
+                            android:paddingBottom="0dp"
+                            android:stateListAnimator="@null"
+                            android:text="扫描大文件"
+                            android:textAllCaps="false"
                             android:textColor="#FFFFFF"
-                            android:textSize="12.5sp"
+                            android:textSize="13sp"
                             android:textStyle="bold" />
 
                         <Button
                             android:id="@+id/btnScanPhoneDup"
                             android:layout_width="0dp"
                             android:layout_height="40dp"
-                            android:layout_marginStart="5dp"
+                            android:layout_marginStart="6dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_secondary_btn"
-                            android:text="查重复文件(≥1MB)"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:minHeight="0dp"
+                            android:paddingLeft="8dp"
+                            android:paddingTop="0dp"
+                            android:paddingRight="8dp"
+                            android:paddingBottom="0dp"
+                            android:stateListAnimator="@null"
+                            android:text="查重 (≥200KB)"
+                            android:textAllCaps="false"
                             android:textColor="@color/yx_teal"
-                            android:textSize="12.5sp"
+                            android:textSize="13sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
                     <Button
                         android:id="@+id/btnPhoneDelAllDup"
                         android:layout_width="match_parent"
-                        android:layout_height="38dp"
+                        android:layout_height="40dp"
                         android:layout_marginTop="8dp"
                         android:background="@drawable/bg_secondary_btn"
-                        android:text="一键删除全部重复副本"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minHeight="0dp"
+                        android:paddingLeft="12dp"
+                        android:paddingTop="0dp"
+                        android:paddingRight="12dp"
+                        android:paddingBottom="0dp"
+                        android:stateListAnimator="@null"
+                        android:text="一键删除全部重复文件"
+                        android:textAllCaps="false"
                         android:textColor="@color/yx_bad"
                         android:textSize="13sp"
                         android:textStyle="bold"
@@ -565,7 +681,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="点击上方按钮定位手机大体积文件或重复照片视频"
+                        android:text="扫描结果支持「打开对应文件夹」与「删除」"
                         android:textColor="@color/yx_muted"
                         android:textSize="12sp" />
 
@@ -573,13 +689,13 @@
                         android:id="@+id/llStorageFiles"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
+                        android:layout_marginTop="4dp"
                         android:orientation="vertical" />
                 </LinearLayout>
             </LinearLayout>
         </ScrollView>
 
-        <!-- TAB 3: 垃圾清理 (Junk Cleaner) -->
+        <!-- TAB 3: 垃圾清理 -->
         <ScrollView
             android:id="@+id/tabPhoneClean"
             android:layout_width="match_parent"
@@ -594,6 +710,7 @@
                 android:padding="14dp">
 
                 <LinearLayout
+                    android:id="@+id/cardCleanHero"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card"
@@ -626,10 +743,17 @@
                             android:id="@+id/btnScanJunk"
                             android:layout_width="0dp"
                             android:layout_height="42dp"
-                            android:layout_marginEnd="5dp"
+                            android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_secondary_btn"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:minHeight="0dp"
+                            android:paddingTop="0dp"
+                            android:paddingBottom="0dp"
+                            android:stateListAnimator="@null"
                             android:text="扫描垃圾"
+                            android:textAllCaps="false"
                             android:textColor="@color/yx_teal"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -638,10 +762,17 @@
                             android:id="@+id/btnCleanJunk"
                             android:layout_width="0dp"
                             android:layout_height="42dp"
-                            android:layout_marginStart="5dp"
+                            android:layout_marginStart="6dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_primary_btn"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:minHeight="0dp"
+                            android:paddingTop="0dp"
+                            android:paddingBottom="0dp"
+                            android:stateListAnimator="@null"
                             android:text="立即清理"
+                            android:textAllCaps="false"
                             android:textColor="#FFFFFF"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -649,6 +780,7 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/cardJunkList"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
@@ -674,7 +806,7 @@
             </LinearLayout>
         </ScrollView>
 
-        <!-- TAB 4: 软件管理 (App Manager) -->
+        <!-- TAB 4: 软件管理 -->
         <LinearLayout
             android:id="@+id/tabPhoneApps"
             android:layout_width="match_parent"
@@ -687,6 +819,7 @@
             android:visibility="gone">
 
             <LinearLayout
+                android:id="@+id/cardAppsHeader"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_card"
@@ -706,19 +839,47 @@
                         android:layout_weight="1"
                         android:text="正在读取本机应用…"
                         android:textColor="@color/yx_text_strong"
-                        android:textSize="13sp"
+                        android:textSize="12.5sp"
                         android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnUsagePerm"
+                        android:layout_width="wrap_content"
+                        android:layout_height="30dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_secondary_btn"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingLeft="8dp"
+                        android:paddingTop="0dp"
+                        android:paddingRight="8dp"
+                        android:paddingBottom="0dp"
+                        android:stateListAnimator="@null"
+                        android:text="精确体积"
+                        android:textAllCaps="false"
+                        android:textColor="@color/yx_teal"
+                        android:textSize="11.5sp" />
 
                     <Button
                         android:id="@+id/btnAppsRefresh"
                         android:layout_width="wrap_content"
                         android:layout_height="30dp"
                         android:background="@drawable/bg_secondary_btn"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
                         android:paddingLeft="10dp"
+                        android:paddingTop="0dp"
                         android:paddingRight="10dp"
+                        android:paddingBottom="0dp"
+                        android:stateListAnimator="@null"
                         android:text="刷新"
+                        android:textAllCaps="false"
                         android:textColor="@color/yx_teal"
-                        android:textSize="12sp" />
+                        android:textSize="11.5sp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -747,9 +908,17 @@
                         android:layout_width="wrap_content"
                         android:layout_height="38dp"
                         android:background="@drawable/bg_secondary_btn"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingLeft="12dp"
+                        android:paddingTop="0dp"
+                        android:paddingRight="12dp"
+                        android:paddingBottom="0dp"
+                        android:stateListAnimator="@null"
                         android:text="按大小"
+                        android:textAllCaps="false"
                         android:textColor="@color/yx_teal"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -764,10 +933,17 @@
                         android:id="@+id/btnFilterUser"
                         android:layout_width="0dp"
                         android:layout_height="32dp"
-                        android:layout_marginEnd="4dp"
+                        android:layout_marginEnd="5dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_primary_btn"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minHeight="0dp"
+                        android:paddingTop="0dp"
+                        android:paddingBottom="0dp"
+                        android:stateListAnimator="@null"
                         android:text="第三方软件"
+                        android:textAllCaps="false"
                         android:textColor="#FFFFFF"
                         android:textSize="12sp" />
 
@@ -775,10 +951,17 @@
                         android:id="@+id/btnFilterAll"
                         android:layout_width="0dp"
                         android:layout_height="32dp"
-                        android:layout_marginEnd="4dp"
+                        android:layout_marginEnd="5dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_secondary_btn"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minHeight="0dp"
+                        android:paddingTop="0dp"
+                        android:paddingBottom="0dp"
+                        android:stateListAnimator="@null"
                         android:text="全部应用"
+                        android:textAllCaps="false"
                         android:textColor="@color/yx_teal"
                         android:textSize="12sp" />
 
@@ -788,7 +971,14 @@
                         android:layout_height="32dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_secondary_btn"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minHeight="0dp"
+                        android:paddingTop="0dp"
+                        android:paddingBottom="0dp"
+                        android:stateListAnimator="@null"
                         android:text="系统组件"
+                        android:textAllCaps="false"
                         android:textColor="@color/yx_teal"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -804,7 +994,7 @@
                 android:dividerHeight="7dp" />
         </LinearLayout>
 
-        <!-- TAB 5: 电脑互联 (PC Companion Connect Hub) -->
+        <!-- TAB 5: 电脑互联 -->
         <ScrollView
             android:id="@+id/tabPcConnect"
             android:layout_width="match_parent"
@@ -819,6 +1009,7 @@
                 android:padding="14dp">
 
                 <LinearLayout
+                    android:id="@+id/cardPcHero"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_card"
@@ -856,10 +1047,17 @@
                             android:id="@+id/btnScanQr"
                             android:layout_width="0dp"
                             android:layout_height="44dp"
-                            android:layout_marginEnd="5dp"
+                            android:layout_marginEnd="6dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_primary_btn"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:minHeight="0dp"
+                            android:paddingTop="0dp"
+                            android:paddingBottom="0dp"
+                            android:stateListAnimator="@null"
                             android:text="扫码配对电脑"
+                            android:textAllCaps="false"
                             android:textColor="#FFFFFF"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -868,10 +1066,17 @@
                             android:id="@+id/btnDiscoverLan"
                             android:layout_width="0dp"
                             android:layout_height="44dp"
-                            android:layout_marginStart="5dp"
+                            android:layout_marginStart="6dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_secondary_btn"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:minHeight="0dp"
+                            android:paddingTop="0dp"
+                            android:paddingBottom="0dp"
+                            android:stateListAnimator="@null"
                             android:text="搜索局域网"
+                            android:textAllCaps="false"
                             android:textColor="@color/yx_teal"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -879,6 +1084,7 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/cardPcSaved"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
@@ -919,6 +1125,7 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/cardPcManual"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
@@ -995,7 +1202,14 @@
                         android:layout_height="42dp"
                         android:layout_marginTop="10dp"
                         android:background="@drawable/bg_primary_btn"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minHeight="0dp"
+                        android:paddingTop="0dp"
+                        android:paddingBottom="0dp"
+                        android:stateListAnimator="@null"
                         android:text="立即连接电脑"
+                        android:textAllCaps="false"
                         android:textColor="#FFFFFF"
                         android:textSize="14sp"
                         android:textStyle="bold" />
@@ -1005,12 +1219,14 @@
     </FrameLayout>
 
     <View
+        android:id="@+id/divBottom"
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="@color/yx_border" />
 
     <!-- Bottom Navigation Bar (5 Tabs) -->
     <LinearLayout
+        android:id="@+id/bottomNavBar"
         android:layout_width="match_parent"
         android:layout_height="54dp"
         android:background="@color/yx_bar"
@@ -1026,7 +1242,14 @@
             android:layout_margin="2dp"
             android:layout_weight="1"
             android:background="@drawable/bg_primary_btn"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
             android:text="体检"
+            android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="12.5sp"
             android:textStyle="bold" />
@@ -1038,7 +1261,14 @@
             android:layout_margin="2dp"
             android:layout_weight="1"
             android:background="@android:color/transparent"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
             android:text="空间"
+            android:textAllCaps="false"
             android:textColor="@color/yx_muted"
             android:textSize="12.5sp"
             android:textStyle="bold" />
@@ -1050,7 +1280,14 @@
             android:layout_margin="2dp"
             android:layout_weight="1"
             android:background="@android:color/transparent"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
             android:text="清理"
+            android:textAllCaps="false"
             android:textColor="@color/yx_muted"
             android:textSize="12.5sp"
             android:textStyle="bold" />
@@ -1062,7 +1299,14 @@
             android:layout_margin="2dp"
             android:layout_weight="1"
             android:background="@android:color/transparent"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
             android:text="软件"
+            android:textAllCaps="false"
             android:textColor="@color/yx_muted"
             android:textSize="12.5sp"
             android:textStyle="bold" />
@@ -1074,7 +1318,14 @@
             android:layout_margin="2dp"
             android:layout_weight="1"
             android:background="@android:color/transparent"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
             android:text="电脑"
+            android:textAllCaps="false"
             android:textColor="@color/yx_muted"
             android:textSize="12.5sp"
             android:textStyle="bold" />

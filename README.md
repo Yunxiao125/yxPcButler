@@ -4,16 +4,16 @@
 
 ## 直接下载安装使用（普通用户推荐）
 
-前往 [Releases 页面](https://github.com/Yunxiao125/yxPcButler/releases/latest) 下载最新版本（`v1.2.5`）：
+前往 [Releases 页面](https://github.com/Yunxiao125/yxPcButler/releases/latest) 下载最新版本（`v1.2.6`）：
 
-- `yxPcButler Setup 1.2.5.exe`：Windows 安装包（免管理员权限，自动检测 64 位系统与 `.NET 4.8` 运行环境，自动创建桌面与「开始」菜单快捷方式，带卸载程序）
-- `yxPcButler 1.2.5.exe`：单文件便携版（无需安装，双击即用；自动创建/更新桌面与「开始」菜单快捷方式，只读目录自动回落到 `%LOCALAPPDATA%\yxPcButler\transfers`）
-- `yxPcButler Mobile 1.2.5.apk`：配套 **Android 手机端 App**（内置**手机体检加速 / 手机存储空间检测与大文件重复去重 / 手机垃圾深度清理 / 手机软件管理卸载**四大本机管家功能页，以及横屏远程控电脑 + 真实鼠标光标显示 + 折叠虚拟键盘 + 快传与剪贴板，支持 Android 7.0+）
+- `yxPcButler Setup 1.2.6.exe`：Windows 安装包（免管理员权限，自动检测 64 位系统与 `.NET 4.8` 运行环境，自动创建桌面与「开始」菜单快捷方式，带卸载程序）
+- `yxPcButler 1.2.6.exe`：单文件便携版（无需安装，双击即用；自动创建/更新桌面与「开始」菜单快捷方式，只读目录自动回落到 `%LOCALAPPDATA%\yxPcButler\transfers`）
+- `yxPcButler Mobile 1.2.6.apk`：配套 **Android 手机端 App**（支持 **4 套主题切换**、**手机体检加速 / 空间检测与全盘大文件&SHA-256重复去重+打开对应文件夹 / 垃圾深度清理 / 手机软件管理卸载**，以及横屏远程控电脑 + 真实鼠标光标显示 + 折叠虚拟键盘，支持 Android 7.0+）
 
 > **Windows 运行环境**：Windows 10 / 11（64 位），Windows 10 1903+ 及 Windows 11 自带 `.NET Framework 4.8`；若为早期精简版系统，安装程序会自动引导下载官方运行库。
 > **首次运行安全提示**：由于软件为开源免费工具、未使用商业付费代码签名，部分系统首次打开可能出现“Windows 已保护你的电脑”，点击 **「更多信息 → 仍要运行」** 即可。
 
-## 核心亮点 (`v1.2.5`)
+## 核心亮点 (`v1.2.6`)
 
 - **微软管家蓝绿高定 Logo + 纯圣白主题 + 马善政默认字体**：下居中刻有专属 `yx`（白银外晕 + 深黑内芯）水印，同时保留 3 套暗夜主题一键切换。
 - **黄金比例贴边停靠 + 右上角放大/还原窗口**：`439×604` 无边框竖屏贴紧右下角边缘，右上角支持一键「悬浮球 / 贴边 / 最小化 / 放大还原 / 收起托盘」。
@@ -46,7 +46,7 @@
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-产物位于 `dist/`：`yxPcButler 1.2.5.exe` 与 `yxPcButler Setup 1.2.5.exe`。
+产物位于 `dist/`：`yxPcButler 1.2.6.exe` 与 `yxPcButler Setup 1.2.6.exe`。
 
 ### 2. 编译 Android 手机端 APK
 
@@ -54,4 +54,4 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 powershell -ExecutionPolicy Bypass -File mobile\build_apk.ps1
 ```
 
-产物位于 `dist/yxPcButler Mobile 1.2.5.apk`。
+产物位于 `dist/yxPcButler Mobile 1.2.6.apk`。

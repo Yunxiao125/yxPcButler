@@ -95,7 +95,22 @@ public class ConsoleActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public String getAppVersion() {
-            return "1.2.5";
+            return "1.2.6";
+        }
+
+        @JavascriptInterface
+        public String getTheme() {
+            return ThemeHelper.getThemeKey(ConsoleActivity.this);
+        }
+
+        @JavascriptInterface
+        public void setTheme(final String themeKey) {
+            ThemeHelper.setThemeKey(ConsoleActivity.this, themeKey);
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    ThemeHelper.applyStatusBar(ConsoleActivity.this, ThemeHelper.getPalette(ConsoleActivity.this));
+                }
+            });
         }
 
         @JavascriptInterface
@@ -154,6 +169,7 @@ public class ConsoleActivity extends AppCompatActivity {
         });
 
         setupWebView();
+        ThemeHelper.applyStatusBar(this, ThemeHelper.getPalette(this));
         loadTarget();
     }
 

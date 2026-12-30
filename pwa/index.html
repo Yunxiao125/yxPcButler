@@ -679,11 +679,12 @@ let pinBuf = "";
 let ws = null, wsRetry = null;
 let procCache = [], appsCache = [], latestDrives = [], currentTab = "proc";
 
-applyTheme(localStorage.getItem("yx_theme") || "holywhite");
+applyTheme((window.yxNative && window.yxNative.getTheme ? window.yxNative.getTheme() : null) || localStorage.getItem("yx_theme") || "holywhite");
 function applyTheme(t) {
   if (!THEMES.includes(t)) t = "holywhite";
   document.documentElement.setAttribute("data-theme", t);
   localStorage.setItem("yx_theme", t);
+  if (window.yxNative && window.yxNative.setTheme) try { window.yxNative.setTheme(t); } catch (e) {}
   const b = document.getElementById("themeBtn");
   if (b) b.textContent = THEME_NAMES[t];
 }

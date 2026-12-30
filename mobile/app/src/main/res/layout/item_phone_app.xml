@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/cardAppRow"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_card"
@@ -47,26 +48,40 @@
     <Button
         android:id="@+id/btnAppInfo"
         android:layout_width="wrap_content"
-        android:layout_height="32dp"
+        android:layout_height="34dp"
         android:layout_marginStart="6dp"
         android:background="@drawable/bg_secondary_btn"
-        android:minWidth="46dp"
-        android:paddingLeft="8dp"
-        android:paddingRight="8dp"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:minWidth="48dp"
+        android:minHeight="0dp"
+        android:paddingLeft="10dp"
+        android:paddingTop="0dp"
+        android:paddingRight="10dp"
+        android:paddingBottom="0dp"
+        android:stateListAnimator="@null"
         android:text="详情"
+        android:textAllCaps="false"
         android:textColor="@color/yx_teal"
-        android:textSize="11.5sp" />
+        android:textSize="12sp" />
 
     <Button
         android:id="@+id/btnAppUninstall"
         android:layout_width="wrap_content"
-        android:layout_height="32dp"
-        android:layout_marginStart="5dp"
+        android:layout_height="34dp"
+        android:layout_marginStart="6dp"
         android:background="@drawable/bg_secondary_btn"
-        android:minWidth="46dp"
-        android:paddingLeft="8dp"
-        android:paddingRight="8dp"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:minWidth="48dp"
+        android:minHeight="0dp"
+        android:paddingLeft="10dp"
+        android:paddingTop="0dp"
+        android:paddingRight="10dp"
+        android:paddingBottom="0dp"
+        android:stateListAnimator="@null"
         android:text="卸载"
+        android:textAllCaps="false"
         android:textColor="@color/yx_bad"
-        android:textSize="11.5sp" />
+        android:textSize="12sp" />
 </LinearLayout>
