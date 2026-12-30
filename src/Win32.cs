@@ -706,6 +706,126 @@ namespace YxPcButler
                 if (vol != null) Marshal.ReleaseComObject(vol);
             }
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SP_DEVICE_INTERFACE_DATA
+        {
+            public int cbSize;
+            public Guid InterfaceClassGuid;
+            public int Flags;
+            public IntPtr Reserved;
+        }
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Auto)]
+        private static extern IntPtr SetupDiGetClassDevs(ref Guid ClassGuid, IntPtr Enumerator, IntPtr hwndParent, int Flags);
+
+        [DllImport("setupapi.dll")]
+        private static extern bool SetupDiEnumDeviceInterfaces(IntPtr DeviceInfoSet, IntPtr DeviceInfoData, ref Guid InterfaceClassGuid, int MemberIndex, ref SP_DEVICE_INTERFACE_DATA DeviceInterfaceData);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr DeviceInfoSet, ref SP_DEVICE_INTERFACE_DATA DeviceInterfaceData, IntPtr DeviceInterfaceDetailData, int DeviceInterfaceDetailDataSize, out int RequiredSize, IntPtr DeviceInfoData);
+
+        [DllImport("setupapi.dll")]
+        private static extern bool SetupDiDestroyDeviceInfoList(IntPtr DeviceInfoSet);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr CreateFile(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool DeviceIoControl(IntPtr hDevice, uint dwIoControlCode, ref uint lpInBuffer, int nInBufferSize, byte[] lpOutBuffer, int nOutBufferSize, out int lpBytesReturned, IntPtr lpOverlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool DeviceIoControl(IntPtr hDevice, uint dwIoControlCode, byte[] lpInBuffer, int nInBufferSize, byte[] lpOutBuffer, int nOutBufferSize, out int lpBytesReturned, IntPtr lpOverlapped);
+
+        public class BatteryHwInfo
+        {
+            public bool Found;
+            public int DesignCapacityMWh;
+            public int FullChargedCapacityMWh;
+            public int CycleCount;
+            public int VoltageMv;
+            public int RateMw;
+            public string Chemistry = "";
+        }
+
+        public static bool ReadHardwareBatteryInfo(out BatteryHwInfo info)
+        {
+            info = new BatteryHwInfo();
+            IntPtr hDev = IntPtr.Zero;
+            try
+            {
+                Guid guidBat = new Guid("72631e54-78a4-11d0-bcf7-00aa00b7b32a");
+                hDev = SetupDiGetClassDevs(ref guidBat, IntPtr.Zero, IntPtr.Zero, 0x12);
+                if (hDev == IntPtr.Zero || hDev == new IntPtr(-1)) return false;
+
+                SP_DEVICE_INTERFACE_DATA did = new SP_DEVICE_INTERFACE_DATA { cbSize = Marshal.SizeOf(typeof(SP_DEVICE_INTERFACE_DATA)) };
+                for (int i = 0; SetupDiEnumDeviceInterfaces(hDev, IntPtr.Zero, ref guidBat, i, ref did); i++)
+                {
+                    int req = 0;
+                    SetupDiGetDeviceInterfaceDetail(hDev, ref did, IntPtr.Zero, 0, out req, IntPtr.Zero);
+                    if (req <= 4) continue;
+                    IntPtr buf = Marshal.AllocHGlobal(req);
+                    try
+                    {
+                        Marshal.WriteInt32(buf, IntPtr.Size == 8 ? 8 : 6);
+                        if (!SetupDiGetDeviceInterfaceDetail(hDev, ref did, buf, req, out req, IntPtr.Zero)) continue;
+                        string path = Marshal.PtrToStringAuto(new IntPtr(buf.ToInt64() + 4));
+                        if (string.IsNullOrEmpty(path)) continue;
+
+                        IntPtr hb = CreateFile(path, 0xC0000000u, 3u, IntPtr.Zero, 3u, 0x80u, IntPtr.Zero);
+                        if (hb == new IntPtr(-1) || hb == IntPtr.Zero) continue;
+                        try
+                        {
+                            uint wait = 0;
+                            byte[] tagBuf = new byte[4];
+                            int ret;
+                            if (!DeviceIoControl(hb, 0x294040u, ref wait, 4, tagBuf, 4, out ret, IntPtr.Zero)) continue;
+                            uint tag = BitConverter.ToUInt32(tagBuf, 0);
+                            if (tag == 0) continue;
+
+                            byte[] qInfo = new byte[12];
+                            BitConverter.GetBytes(tag).CopyTo(qInfo, 0);
+                            BitConverter.GetBytes(0).CopyTo(qInfo, 4); // BatteryInformation
+                            byte[] bi = new byte[40];
+                            if (DeviceIoControl(hb, 0x294044u, qInfo, 12, bi, 40, out ret, IntPtr.Zero) && ret >= 40)
+                            {
+                                info.Found = true;
+                                info.Chemistry = Encoding.ASCII.GetString(bi, 8, 4).Trim('\0', ' ');
+                                info.DesignCapacityMWh += Math.Max(0, BitConverter.ToInt32(bi, 12));
+                                info.FullChargedCapacityMWh += Math.Max(0, BitConverter.ToInt32(bi, 16));
+                                int cyc = BitConverter.ToInt32(bi, 36);
+                                if (cyc > info.CycleCount) info.CycleCount = cyc;
+                            }
+
+                            byte[] qStatus = new byte[16];
+                            BitConverter.GetBytes(tag).CopyTo(qStatus, 0);
+                            byte[] bs = new byte[16];
+                            if (DeviceIoControl(hb, 0x29404Cu, qStatus, 16, bs, 16, out ret, IntPtr.Zero) && ret >= 16)
+                            {
+                                int v = BitConverter.ToInt32(bs, 8);
+                                int r = BitConverter.ToInt32(bs, 12);
+                                if (v > 0 && v < 100000) info.VoltageMv = v;
+                                if (r != int.MinValue && Math.Abs(r) < 500000) info.RateMw += r;
+                            }
+                        }
+                        finally
+                        {
+                            CloseHandle(hb);
+                        }
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(buf);
+                    }
+                }
+                return info.Found;
+            }
+            catch { return false; }
+            finally
+            {
+                if (hDev != IntPtr.Zero && hDev != new IntPtr(-1)) SetupDiDestroyDeviceInfoList(hDev);
+            }
+        }
     }
 
     /// <summary>

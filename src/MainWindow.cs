@@ -22,7 +22,7 @@ namespace YxPcButler
 {
     public class MainWindow : Window
     {
-        public const string AppVersion = "1.2.6";
+        public const string AppVersion = "1.2.7";
         private const double NormalWidth = 439.0;
         private const double NormalHeight = 604.0;
 
@@ -110,6 +110,10 @@ namespace YxPcButler
         private readonly RingGaugeControl _hCpuRing = new RingGaugeControl(52, 5.5, 12);
         private readonly RingGaugeControl _hMemRing = new RingGaugeControl(52, 5.5, 12);
         private readonly RingGaugeControl _hGpuRing = new RingGaugeControl(52, 5.5, 12);
+        private readonly RingGaugeControl _batHealthRing = new RingGaugeControl(52, 5.2, 12);
+        private readonly TextBlock _batTitleText = new TextBlock();
+        private readonly TextBlock _batCapText = new TextBlock();
+        private readonly TextBlock _batMetaText = new TextBlock();
         private readonly Polyline _cpuLine = new Polyline();
         private readonly Polygon _cpuArea = new Polygon();
         private readonly Polyline _ramLine = new Polyline();
@@ -1339,6 +1343,29 @@ namespace YxPcButler
             _issuesPanel.Margin = new Thickness(0, 5, 0, 0); hs.Children.Add(_issuesPanel);
             hero.Child = hs; sp.Children.Add(hero);
 
+            // Battery Health Card
+            Border batCard = MakeCard();
+            DockPanel batDock = new DockPanel();
+            _batHealthRing.Margin = new Thickness(0, 0, 10, 0);
+            DockPanel.SetDock(_batHealthRing, Dock.Left); batDock.Children.Add(_batHealthRing);
+            StackPanel batBtns = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+            Button btnBatRef = MakeButton("刷新", false, (s, e) => { _telemetry.TriggerBatteryHealthRefresh(true); ShowToast("正在刷新电池健康度…"); });
+            btnBatRef.FontSize = 10.2; btnBatRef.Padding = new Thickness(8, 3, 8, 3); btnBatRef.Margin = new Thickness(0, 0, 0, 4);
+            Button btnBatRep = MakeButton("报告", false, (s, e) => { string m; TelemetryEngine.GenerateAndOpenBatteryReportHtml(out m); ShowToast(m); });
+            btnBatRep.FontSize = 10.2; btnBatRep.Padding = new Thickness(8, 3, 8, 3);
+            batBtns.Children.Add(btnBatRef); batBtns.Children.Add(btnBatRep);
+            DockPanel.SetDock(batBtns, Dock.Right); batDock.Children.Add(batBtns);
+            StackPanel batInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            _batTitleText.Text = "电池健康度检测中…"; _batTitleText.FontSize = 12.6; _batTitleText.FontWeight = FontWeights.Bold;
+            _batTitleText.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+            _batCapText.Text = "正在读取电池设计容量与满充容量"; _batCapText.FontSize = 10.5; _batCapText.Margin = new Thickness(0, 2, 0, 0); _batCapText.TextTrimming = TextTrimming.CharacterEllipsis;
+            _batCapText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            _batMetaText.Text = "--"; _batMetaText.FontSize = 10.2; _batMetaText.Margin = new Thickness(0, 1, 0, 0); _batMetaText.TextTrimming = TextTrimming.CharacterEllipsis;
+            _batMetaText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            batInfo.Children.Add(_batTitleText); batInfo.Children.Add(_batCapText); batInfo.Children.Add(_batMetaText);
+            batDock.Children.Add(batInfo);
+            batCard.Child = batDock; sp.Children.Add(batCard);
+
             _cardPopupNumRun = new Run("0") { FontWeight = FontWeights.Bold }; _cardPopupNumRun.SetResourceReference(Run.ForegroundProperty, "AccentBrush");
             sp.Children.Add(MakeEntryCard("M 11,2.5 L 18,5.2 L 18,10.8 C 18,15.2 15,18.4 11,19.8 C 7,18.4 4,15.2 4,10.8 L 4,5.2 Z M 8,11 L 10.3,13.3 L 14.5,8.8", "系统保护与病毒查杀", new Inline[] { new Run("Windows Defender · 已拦截弹窗 "), _cardPopupNumRun, new Run(" 次") }, () => SwitchPage("protect")));
 
@@ -2441,8 +2468,45 @@ namespace YxPcButler
             _netDownText.Text = FormatUtil.Speed(d.NetDownBytesPerSec);
             _netUpText.Text = FormatUtil.Speed(d.NetUpBytesPerSec);
             _diskIoText.Text = FormatUtil.Speed(d.DiskReadBytesPerSec);
-            _uptimeText.Text = "运行时间: " + FormatUtil.Uptime(d.UptimeSeconds) + (d.HasBattery ? (" · 电池 " + d.BatteryPercent + "%") : "");
+            string batUp = "";
+            if (d.HasBattery)
+            {
+                batUp = d.BatteryHealthPercent > 0
+                    ? string.Format(" · 电池 {0}% (健康 {1:F0}%)", d.BatteryPercent, d.BatteryHealthPercent)
+                    : string.Format(" · 电池 {0}%", d.BatteryPercent);
+            }
+            _uptimeText.Text = "运行时间: " + FormatUtil.Uptime(d.UptimeSeconds) + batUp;
             _selfMemText.Text = (d.SelfMemBytes / 1048576.0).ToString("F0") + "M";
+
+            if (d.HasBattery)
+            {
+                if (d.BatteryHealthPercent > 0)
+                {
+                    double hp = d.BatteryHealthPercent;
+                    string grade = hp >= 90 ? "极佳" : (hp >= 80 ? "良好" : (hp >= 65 ? "轻度老化" : "建议更换"));
+                    double wear = Math.Max(0.0, 100.0 - hp);
+                    _batHealthRing.SetValue(hp, string.Format("{0:F0}%", hp), "健康", true);
+                    _batTitleText.Text = string.Format("电池健康度 · {0}", grade);
+                    _batCapText.Text = string.Format("满充 {0:N0}/{1:N0}mWh · 损耗 {2:F1}%", d.BatteryFullMWh, d.BatteryDesignMWh, wear);
+                }
+                else
+                {
+                    _batHealthRing.SetValue(d.BatteryPercent, d.BatteryPercent + "%", "电量", true);
+                    _batTitleText.Text = "电池健康度 · 读取中";
+                    _batCapText.Text = "正在读取电池设计容量与循环次数…";
+                }
+                string rateTxt = d.BatteryRateMw != 0 ? string.Format(" · {0}{1:F1}W", d.BatteryRateMw > 0 ? "+" : "", d.BatteryRateMw / 1000.0) : "";
+                string cycTxt = d.BatteryCycleCount > 0 ? (" · 循环 " + d.BatteryCycleCount + " 次") : "";
+                string hwTag = !string.IsNullOrEmpty(d.BatteryManufacturer) ? (" · " + d.BatteryManufacturer) : "";
+                _batMetaText.Text = string.Format("当前 {0}% · {1}{2}{3}{4}", d.BatteryPercent, d.IsCharging ? "充电中" : "电池供电", rateTxt, cycTxt, hwTag);
+            }
+            else
+            {
+                _batHealthRing.SetValue(100, "AC", "电源", true);
+                _batTitleText.Text = "桌面交流电源（无内置电池）";
+                _batCapText.Text = "仅支持带内置电池的笔记本 / 平板设备读取健康度";
+                _batMetaText.Text = "外接电源稳定供电中";
+            }
 
             if (_cardAppsNumRun != null && d.RunningAppCount > 0) _cardAppsNumRun.Text = d.RunningAppCount.ToString();
             if (_cardStartNumRun != null && d.TotalStartupCount > 0) _cardStartNumRun.Text = d.EnabledStartupCount.ToString();

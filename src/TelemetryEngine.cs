@@ -48,6 +48,14 @@ namespace YxPcButler
         public int BatteryPercent { get; set; }
         public bool HasBattery { get; set; }
         public bool IsCharging { get; set; }
+        public double BatteryHealthPercent { get; set; }
+        public int BatteryDesignMWh { get; set; }
+        public int BatteryFullMWh { get; set; }
+        public int BatteryCycleCount { get; set; }
+        public string BatteryManufacturer { get; set; }
+        public string BatteryChemistry { get; set; }
+        public int BatteryVoltageMv { get; set; }
+        public int BatteryRateMw { get; set; }
         public int MasterVolume { get; set; }
         public bool IsMuted { get; set; }
         public long SelfMemBytes { get; set; }
@@ -70,6 +78,8 @@ namespace YxPcButler
             HostName = Environment.MachineName;
             CpuName = "";
             GpuName = "";
+            BatteryManufacturer = "";
+            BatteryChemistry = "";
             Drives = new List<DriveInfoDto>();
             CpuHistory = new double[0];
             RamHistory = new double[0];
@@ -161,6 +171,16 @@ namespace YxPcButler
         private int _cachedProcCount;
         private int _cachedInstalledApps;
         private bool _metaRefreshing;
+        private bool _batteryRefreshing;
+        private bool _batteryXmlQueried;
+        private int _batDesignMWh;
+        private int _batFullMWh;
+        private int _batCycles;
+        private string _batMfg = "";
+        private string _batChem = "";
+        private int _batVoltageMv;
+        private int _batRateMw;
+        private double _batHealthPct;
         private AppConfig _cfg;
         private ProtectionManager _protection;
         private DateTime _lastSmartBoostAt = DateTime.MinValue;
@@ -232,6 +252,150 @@ namespace YxPcButler
                 catch { }
                 finally { _metaRefreshing = false; }
             });
+            TriggerBatteryHealthRefresh(false);
+        }
+
+        public void TriggerBatteryHealthRefresh(bool forceXmlReport)
+        {
+            if (_batteryRefreshing) return;
+            _batteryRefreshing = true;
+            Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    Win32.BatteryHwInfo hw;
+                    int design = 0, full = 0, cyc = _batCycles;
+                    string chem = _batChem, mfg = _batMfg;
+                    int volt = 0, rate = 0;
+
+                    if (Win32.ReadHardwareBatteryInfo(out hw) && hw.Found)
+                    {
+                        design = hw.DesignCapacityMWh;
+                        full = hw.FullChargedCapacityMWh;
+                        if (hw.CycleCount > 0) cyc = hw.CycleCount;
+                        if (!string.IsNullOrEmpty(hw.Chemistry)) chem = hw.Chemistry;
+                        volt = hw.VoltageMv;
+                        rate = hw.RateMw;
+                    }
+
+                    bool hasSysBat = (SystemInformation.PowerStatus.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0;
+                    if (hasSysBat && (forceXmlReport || (!_batteryXmlQueried && (cyc <= 0 || design <= 0 || string.IsNullOrEmpty(mfg)))))
+                    {
+                        _batteryXmlQueried = true;
+                        string xmlTmp = Path.Combine(Path.GetTempPath(), "yx_bat_" + Process.GetCurrentProcess().Id + ".xml");
+                        try
+                        {
+                            ProcessStartInfo psi = new ProcessStartInfo("powercfg.exe", "/batteryreport /xml /output \"" + xmlTmp + "\"")
+                            {
+                                CreateNoWindow = true,
+                                UseShellExecute = false,
+                            };
+                            using (Process p = Process.Start(psi))
+                            {
+                                if (p != null) p.WaitForExit(4500);
+                            }
+                            if (File.Exists(xmlTmp))
+                            {
+                                System.Xml.XmlDocument doc = new System.Xml.XmlDocument();
+                                doc.Load(xmlTmp);
+                                System.Xml.XmlNodeList bats = doc.GetElementsByTagName("Battery");
+                                int xmlDesign = 0, xmlFull = 0, xmlCyc = 0;
+                                string xmlMfg = "", xmlChem = "";
+                                for (int i = 0; i < bats.Count; i++)
+                                {
+                                    System.Xml.XmlNode bn = bats[i];
+                                    int dc = ReadXmlInt(bn, "DesignCapacity");
+                                    int fc = ReadXmlInt(bn, "FullChargeCapacity");
+                                    int cc = ReadXmlInt(bn, "CycleCount");
+                                    if (dc > 0) xmlDesign += dc;
+                                    if (fc > 0) xmlFull += fc;
+                                    if (cc > xmlCyc) xmlCyc = cc;
+                                    if (string.IsNullOrEmpty(xmlMfg)) xmlMfg = ReadXmlStr(bn, "Manufacturer");
+                                    if (string.IsNullOrEmpty(xmlChem)) xmlChem = ReadXmlStr(bn, "Chemistry");
+                                }
+                                if (design <= 0 && xmlDesign > 0) design = xmlDesign;
+                                if (full <= 0 && xmlFull > 0) full = xmlFull;
+                                if (xmlCyc > 0) cyc = xmlCyc;
+                                if (!string.IsNullOrEmpty(xmlMfg)) mfg = xmlMfg;
+                                if (!string.IsNullOrEmpty(xmlChem)) chem = xmlChem;
+                            }
+                        }
+                        catch { }
+                        finally { try { if (File.Exists(xmlTmp)) File.Delete(xmlTmp); } catch { } }
+                    }
+
+                    double health = (design > 0 && full > 0) ? Math.Round(Math.Min(100.0, (full * 100.0) / design), 1) : 0.0;
+                    _batDesignMWh = design;
+                    _batFullMWh = full;
+                    _batCycles = cyc;
+                    _batMfg = mfg ?? "";
+                    _batChem = chem ?? "";
+                    _batVoltageMv = volt;
+                    _batRateMw = rate;
+                    _batHealthPct = health;
+                }
+                catch { }
+                finally { _batteryRefreshing = false; }
+            });
+        }
+
+        private static int ReadXmlInt(System.Xml.XmlNode parent, string tagName)
+        {
+            if (parent == null) return 0;
+            for (int i = 0; i < parent.ChildNodes.Count; i++)
+            {
+                System.Xml.XmlNode ch = parent.ChildNodes[i];
+                if (string.Equals(ch.LocalName, tagName, StringComparison.OrdinalIgnoreCase))
+                {
+                    int val;
+                    if (int.TryParse((ch.InnerText ?? "").Trim(), out val)) return val;
+                }
+            }
+            return 0;
+        }
+
+        private static string ReadXmlStr(System.Xml.XmlNode parent, string tagName)
+        {
+            if (parent == null) return "";
+            for (int i = 0; i < parent.ChildNodes.Count; i++)
+            {
+                System.Xml.XmlNode ch = parent.ChildNodes[i];
+                if (string.Equals(ch.LocalName, tagName, StringComparison.OrdinalIgnoreCase))
+                    return (ch.InnerText ?? "").Trim();
+            }
+            return "";
+        }
+
+        public static bool GenerateAndOpenBatteryReportHtml(out string message)
+        {
+            message = "";
+            try
+            {
+                Directory.CreateDirectory(ConfigStore.DirPath);
+                string outHtml = Path.Combine(ConfigStore.DirPath, "battery-report.html");
+                ProcessStartInfo psi = new ProcessStartInfo("powercfg.exe", "/batteryreport /output \"" + outHtml + "\"")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                };
+                using (Process p = Process.Start(psi))
+                {
+                    if (p != null) p.WaitForExit(5000);
+                }
+                if (File.Exists(outHtml))
+                {
+                    Process.Start(new ProcessStartInfo(outHtml) { UseShellExecute = true });
+                    message = "已生成并打开 Windows 电池健康报告。";
+                    return true;
+                }
+                message = "未检测到系统电池（桌面电源或受策略限制）。";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                message = "生成电池报告失败: " + ex.Message;
+                return false;
+            }
         }
 
         public TelemetrySnapshot Latest
@@ -714,6 +878,14 @@ namespace YxPcButler
                 HasBattery = hasBat,
                 BatteryPercent = batPct,
                 IsCharging = charging,
+                BatteryHealthPercent = _batHealthPct,
+                BatteryDesignMWh = _batDesignMWh,
+                BatteryFullMWh = _batFullMWh,
+                BatteryCycleCount = _batCycles,
+                BatteryManufacturer = _batMfg,
+                BatteryChemistry = _batChem,
+                BatteryVoltageMv = _batVoltageMv,
+                BatteryRateMw = _batRateMw,
                 MasterVolume = vol,
                 IsMuted = muted,
                 SelfMemBytes = selfMem,
@@ -898,6 +1070,25 @@ namespace YxPcButler
                         Title = "开机启动精简",
                         Detail = string.Format("当前仅启用 {0} 个开机自启项。", enabledStartups),
                     });
+                }
+
+                // 5. Battery health
+                if (snap.HasBattery && snap.BatteryHealthPercent > 0)
+                {
+                    string bDetail = string.Format("健康度 {0:F1}%（满充 {1} / 设计 {2} mWh{3}）",
+                        snap.BatteryHealthPercent,
+                        snap.BatteryFullMWh,
+                        snap.BatteryDesignMWh,
+                        snap.BatteryCycleCount > 0 ? (" · 循环 " + snap.BatteryCycleCount + " 次") : "");
+                    if (snap.BatteryHealthPercent < 75.0)
+                    {
+                        score -= 8;
+                        rep.Issues.Add(new HealthIssueDto { Category = "battery", Severity = "warn", Title = "电池容量明显老化", Detail = bDetail });
+                    }
+                    else
+                    {
+                        rep.Issues.Add(new HealthIssueDto { Category = "battery", Severity = "good", Title = "电池健康状态良好", Detail = bDetail });
+                    }
                 }
 
                 // Top processes summary

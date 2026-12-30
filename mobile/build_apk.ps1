@@ -3,7 +3,7 @@ $mobileDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent $mobileDir
 Set-Location $mobileDir
 
-$version = "1.2.6"
+$version = "1.2.7"
 $jdkHome = "D:\android-sdk\jdk-17\jdk-17.0.21.1+2"
 $sdkHome = "D:\android-sdk"
 $gradleBat = Get-ChildItem "$env:USERPROFILE\.gradle\wrapper\dists\gradle-8.2.1-all" -Recurse -Filter "gradle.bat" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName

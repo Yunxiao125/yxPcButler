@@ -861,7 +861,8 @@ function updateTelemetry(d) {
   document.getElementById("ramVal").textContent = ramPct + "%";
   document.getElementById("gpuVal").textContent = gpuOk ? (gpuPct + "%") : "--";
   document.getElementById("gpuLabel").textContent = "GPU 曲线" + (d.GpuName ? (" · " + d.GpuName) : "");
-  document.getElementById("uptimeTxt").textContent = "运行时间: " + fmtUp(d.UptimeSeconds || 0);
+  const batTxt = d.HasBattery ? (d.BatteryHealthPercent > 0 ? (" · 电池 " + d.BatteryPercent + "% (健康 " + Math.round(d.BatteryHealthPercent) + "%)") : (" · 电池 " + d.BatteryPercent + "%")) : "";
+  document.getElementById("uptimeTxt").textContent = "运行时间: " + fmtUp(d.UptimeSeconds || 0) + batTxt;
   document.getElementById("netTxt").textContent = "↓" + fmtBytes(d.NetDownBytesPerSec || 0) + "/s ↑" + fmtBytes(d.NetUpBytesPerSec || 0) + "/s";
   if (d.RunningAppCount) document.getElementById("cardAppCnt").textContent = d.RunningAppCount;
   if (d.EnabledStartupCount) document.getElementById("cardStartCnt").textContent = d.EnabledStartupCount;

@@ -23,6 +23,7 @@ namespace YxPcButler
             string previewPage = GetArgValue(args, "--page");
             string previewSub = GetArgValue(args, "--sub");
             string previewTheme = GetArgValue(args, "--theme");
+            bool forceLan = args.Any(a => string.Equals(a, "--force-lan", StringComparison.OrdinalIgnoreCase));
             bool isPreview = !string.IsNullOrEmpty(previewPath) || !string.IsNullOrEmpty(previewWidgetPath);
 
             bool createdNew = true;
@@ -59,7 +60,7 @@ namespace YxPcButler
                     if (!isPreview)
                     {
                         protection.StartPopupMonitor();
-                        if (cfg.LanServiceEnabled) server.Start();
+                        if (cfg.LanServiceEnabled || forceLan) server.Start();
                     }
 
                     MainWindow mainWin = new MainWindow(cfg, telemetry, butler, remote, protection, server);

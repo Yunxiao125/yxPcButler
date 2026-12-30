@@ -99,6 +99,7 @@ public class PhoneAnalyzer {
         public String path;
         public long sizeBytes;
         public long modifiedMs;
+        public String category = "other";
     }
 
     public static class LargeScanResult {
@@ -415,6 +416,7 @@ public class PhoneAnalyzer {
                             fe.path = path;
                             fe.sizeBytes = sz;
                             fe.modifiedMs = mod;
+                            fe.category = classifyFileCategory(fe.name);
                             outEntries.add(fe);
                         }
                     }
@@ -558,6 +560,7 @@ public class PhoneAnalyzer {
                             fe.path = p;
                             fe.sizeBytes = sz;
                             fe.modifiedMs = f.lastModified();
+                            fe.category = classifyFileCategory(fe.name);
                             res.files.add(fe);
                         }
                     }
@@ -578,8 +581,8 @@ public class PhoneAnalyzer {
         Collections.sort(res.files, new Comparator<FileEntry>() {
             @Override public int compare(FileEntry a, FileEntry b) { return Long.compare(b.sizeBytes, a.sizeBytes); }
         });
-        if (res.files.size() > 150) {
-            res.files = new ArrayList<>(res.files.subList(0, 150));
+        if (res.files.size() > 400) {
+            res.files = new ArrayList<>(res.files.subList(0, 400));
         }
         return res;
     }
@@ -856,6 +859,25 @@ public class PhoneAnalyzer {
             for (byte b : digest) sb.append(String.format(Locale.US, "%02x", b));
             return sb.toString();
         } catch (Exception e) { return null; }
+    }
+
+    public static String classifyFileCategory(String fileName) {
+        String ext = extOf(fileName != null ? fileName : "");
+        if (isVid(ext)) return "video";
+        if (isImg(ext)) return "image";
+        if (isAud(ext)) return "audio";
+        if ("apk".equals(ext) || "apks".equals(ext) || "xapk".equals(ext)) return "apk";
+        if (isDoc(ext)) return "doc";
+        return "other";
+    }
+
+    public static String categoryLabel(String cat) {
+        if ("video".equals(cat)) return "视频";
+        if ("image".equals(cat)) return "图片";
+        if ("audio".equals(cat)) return "音频";
+        if ("apk".equals(cat)) return "安装包";
+        if ("doc".equals(cat)) return "文档压缩";
+        return "其他";
     }
 
     private static String extOf(String name) {

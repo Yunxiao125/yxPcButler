@@ -130,8 +130,8 @@ def main():
     # Ping
     c, b, _ = http_req(base + "/api/ping")
     pj = json.loads(b)
-    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.6", f"Bad ping: {pj}"
-    print("[OK] /api/ping v1.2.6 OK")
+    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.7", f"Bad ping: {pj}"
+    print("[OK] /api/ping v1.2.7 OK")
 
     # Auth enforcement
     c, _, _ = http_req(base + "/api/telemetry")
@@ -149,7 +149,9 @@ def main():
     td = json.loads(b)["data"]
     assert c == 200 and td["RamTotalBytes"] > 0 and len(td["Drives"]) >= 1
     assert "GpuName" in td and "GpuPercent" in td and "GpuAvailable" in td and "GpuHistory" in td, f"Missing GPU fields: {td.keys()}"
-    print(f"[OK] Telemetry: CPU={td['CpuPercent']}%, GPU={td['GpuPercent']}% ({td['GpuName']}, avail={td['GpuAvailable']}), RAM={td['RamPercent']}%, Drives={len(td['Drives'])}, SelfMem={td['SelfMemBytes']/1048576:.1f}MB")
+    assert "BatteryHealthPercent" in td and "BatteryDesignMWh" in td and "BatteryFullMWh" in td, f"Missing battery health fields: {td.keys()}"
+    bat_str = f", BatHealth={td['BatteryHealthPercent']}% ({td['BatteryFullMWh']}/{td['BatteryDesignMWh']}mWh, {td.get('BatteryCycleCount',0)}cyc)" if td.get("HasBattery") else ""
+    print(f"[OK] Telemetry: CPU={td['CpuPercent']}%, GPU={td['GpuPercent']}% ({td['GpuName']}, avail={td['GpuAvailable']}), RAM={td['RamPercent']}%, Drives={len(td['Drives'])}, SelfMem={td['SelfMemBytes']/1048576:.1f}MB{bat_str}")
 
     c, b, _ = http_req(base + "/api/health/scan", "POST", b"{}", auth_hdr)
     rep = json.loads(b)["report"]

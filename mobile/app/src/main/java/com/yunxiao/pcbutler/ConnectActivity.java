@@ -72,14 +72,19 @@ public class ConnectActivity extends AppCompatActivity {
     private LanScanner.PingResult liveQuickPc;
 
     // Tab 2: Phone Storage
-    private LinearLayout cardStoragePerm, llStorageCats, llStorageFiles;
+    private LinearLayout cardStoragePerm, llStorageCats, llStorageFiles, layoutStorageFilterBar, llStorageFilterChips;
     private TextView tvStorageSummary, tvStorageScanStat, tvStoragePermHint;
-    private Button btnGrantStorage, btnRefreshStorage, btnSysStorage, btnLargeThresh;
+    private EditText etStorageSearch;
+    private Button btnGrantStorage, btnRefreshStorage, btnSysStorage, btnLargeThresh, btnStorageSort;
     private Button btnScanPhoneLarge, btnScanPhoneDup, btnPhoneDelAllDup;
     private final long[] largeThresholds = { 1048576L, 10L * 1048576L, 50L * 1048576L };
     private final String[] largeThreshLabels = { "大文件阈值 ≥1MB", "大文件阈值 ≥10MB", "大文件阈值 ≥50MB" };
     private int largeThreshIdx = 0;
+    private List<PhoneAnalyzer.FileEntry> largeCache = new ArrayList<>();
     private List<PhoneAnalyzer.DupGroup> dupCache = new ArrayList<>();
+    private String storageScanMode = "none"; // none | large | dup
+    private String storageFilterCat = "all";
+    private String storageSortMode = "size_desc"; // size_desc | size_asc | time | name | cat
 
     // Tab 3: Phone Clean
     private RingView rvJunkTotal;
@@ -208,6 +213,10 @@ public class ConnectActivity extends AppCompatActivity {
         tvStoragePermHint = findViewById(R.id.tvStoragePermHint);
         llStorageCats = findViewById(R.id.llStorageCats);
         llStorageFiles = findViewById(R.id.llStorageFiles);
+        layoutStorageFilterBar = findViewById(R.id.layoutStorageFilterBar);
+        llStorageFilterChips = findViewById(R.id.llStorageFilterChips);
+        etStorageSearch = findViewById(R.id.etStorageSearch);
+        btnStorageSort = findViewById(R.id.btnStorageSort);
         tvStorageSummary = findViewById(R.id.tvStorageSummary);
         tvStorageScanStat = findViewById(R.id.tvStorageScanStat);
         btnGrantStorage = findViewById(R.id.btnGrantStorage);
@@ -292,6 +301,14 @@ public class ConnectActivity extends AppCompatActivity {
         btnScanPhoneLarge.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { scanLargePhoneFiles(); } });
         btnScanPhoneDup.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { scanDupPhoneFiles(); } });
         btnPhoneDelAllDup.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { confirmDeleteAllPhoneDups(); } });
+        btnStorageSort.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { cycleStorageSort(); }
+        });
+        etStorageSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { renderFilteredStorageResults(); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
 
         btnScanJunk.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { scanPhoneJunkAsync(); } });
         btnCleanJunk.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { cleanSelectedJunkAsync(); } });
@@ -360,7 +377,7 @@ public class ConnectActivity extends AppCompatActivity {
             tvHubBanner.setTextColor(pal.accent);
         }
 
-        EditText[] inputs = { etAppFilterSearch, etIp, etPort, etPin };
+        EditText[] inputs = { etStorageSearch, etAppFilterSearch, etIp, etPort, etPin };
         for (EditText et : inputs) {
             if (et == null) continue;
             et.setBackground(ThemeHelper.inputBg(this, pal));
@@ -371,12 +388,13 @@ public class ConnectActivity extends AppCompatActivity {
         Button[] primBtns = { btnPhoneBoost, btnGrantStorage, btnScanPhoneLarge, btnCleanJunk, btnScanQr, btnManualConnect };
         for (Button b : primBtns) stylePrimaryBtn(b);
 
-        Button[] secBtns = { btnThemeCycle, btnTopQuickPc, btnRefreshStorage, btnSysStorage, btnLargeThresh,
+        Button[] secBtns = { btnThemeCycle, btnTopQuickPc, btnRefreshStorage, btnSysStorage, btnLargeThresh, btnStorageSort,
                 btnScanPhoneDup, btnScanJunk, btnAppsRefresh, btnUsagePerm, btnAppSort, btnDiscoverLan };
         for (Button b : secBtns) styleSecondaryBtn(b);
 
         styleDangerBtn(btnPhoneDelAllDup);
         updateAppFilterBtns();
+        renderFilteredStorageResults();
 
         rvPhoneScore.applyTheme(pal);
         rvPhoneRam.applyTheme(pal);
@@ -630,8 +648,22 @@ public class ConnectActivity extends AppCompatActivity {
         });
     }
 
+    private void cycleStorageSort() {
+        if ("size_desc".equals(storageSortMode)) { storageSortMode = "size_asc"; btnStorageSort.setText("按大小 ↑"); }
+        else if ("size_asc".equals(storageSortMode)) { storageSortMode = "time"; btnStorageSort.setText("最新修改"); }
+        else if ("time".equals(storageSortMode)) { storageSortMode = "name"; btnStorageSort.setText("按名称"); }
+        else if ("name".equals(storageSortMode)) { storageSortMode = "cat"; btnStorageSort.setText("按类型"); }
+        else { storageSortMode = "size_desc"; btnStorageSort.setText("按大小 ↓"); }
+        renderFilteredStorageResults();
+    }
+
     private void scanLargePhoneFiles() {
         btnPhoneDelAllDup.setVisibility(View.GONE);
+        layoutStorageFilterBar.setVisibility(View.GONE);
+        storageScanMode = "none";
+        largeCache.clear();
+        dupCache.clear();
+        storageFilterCat = "all";
         final long minB = largeThresholds[largeThreshIdx];
         tvStorageScanStat.setText("正在全盘查找 " + PhoneAnalyzer.fmtBytes(minB) + " 以上大文件…");
         llStorageFiles.removeAllViews();
@@ -641,16 +673,14 @@ public class ConnectActivity extends AppCompatActivity {
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
                         String scope = res.fullAccess ? "全盘" : "媒体库";
+                        largeCache = res.files;
                         if (res.files.isEmpty()) {
                             tvStorageScanStat.setText(scope + "扫描 " + res.scannedFiles + " 个文件，未发现 ≥" + PhoneAnalyzer.fmtBytes(minB) + " 的文件（可点右侧降阈值或先授权所有文件访问）");
                             return;
                         }
-                        tvStorageScanStat.setText(scope + "已扫描 " + res.scannedFiles + " 个文件 · 找到 " + res.files.size() + " 个大文件");
-                        for (PhoneAnalyzer.FileEntry fe : res.files) {
-                            addFileActionCard(fe.name, fe.path, fe.sizeBytes, "删除", new Runnable() {
-                                @Override public void run() { scanLargePhoneFiles(); scanStorageAsync(); }
-                            });
-                        }
+                        storageScanMode = "large";
+                        tvStorageScanStat.setText(scope + "已扫描 " + res.scannedFiles + " 个文件 · 共 " + res.files.size() + " 个大文件");
+                        renderFilteredStorageResults();
                     }
                 });
             }
@@ -659,7 +689,11 @@ public class ConnectActivity extends AppCompatActivity {
 
     private void scanDupPhoneFiles() {
         btnPhoneDelAllDup.setVisibility(View.GONE);
+        layoutStorageFilterBar.setVisibility(View.GONE);
+        storageScanMode = "none";
+        largeCache.clear();
         dupCache.clear();
+        storageFilterCat = "all";
         llStorageFiles.removeAllViews();
         tvStorageScanStat.setText("正在计算文件指纹并 SHA-256 精确查重 (≥200KB)…");
         bg.submit(new Runnable() {
@@ -674,6 +708,7 @@ public class ConnectActivity extends AppCompatActivity {
                                     + (res.fullAccess ? "" : "（授权「所有文件访问」可扫描微信/QQ/下载压缩包等）"));
                             return;
                         }
+                        storageScanMode = "dup";
                         int copies = 0;
                         long wasted = 0L;
                         for (PhoneAnalyzer.DupGroup g : res.groups) {
@@ -685,22 +720,132 @@ public class ConnectActivity extends AppCompatActivity {
                         btnPhoneDelAllDup.setVisibility(View.VISIBLE);
                         styleDangerBtn(btnPhoneDelAllDup);
                         btnPhoneDelAllDup.setText("一键删除全部重复文件 (" + copies + " 份 · 省 " + PhoneAnalyzer.fmtBytes(wasted) + ")");
-
-                        int limit = Math.min(res.groups.size(), 40);
-                        for (int i = 0; i < limit; i++) {
-                            PhoneAnalyzer.DupGroup g = res.groups.get(i);
-                            for (int j = 1; j < g.paths.size(); j++) {
-                                String p = g.paths.get(j);
-                                addFileActionCard("[副本] " + new File(p).getName() + "（原件：" + new File(g.paths.get(0)).getName() + "）",
-                                        p, g.fileSize, "删除副本", new Runnable() {
-                                            @Override public void run() { scanDupPhoneFiles(); scanStorageAsync(); }
-                                        });
-                            }
-                        }
+                        renderFilteredStorageResults();
                     }
                 });
             }
         });
+    }
+
+    private void renderFilteredStorageResults() {
+        if (llStorageFiles == null || layoutStorageFilterBar == null || pal == null) return;
+        if ("none".equals(storageScanMode)) {
+            layoutStorageFilterBar.setVisibility(View.GONE);
+            return;
+        }
+        layoutStorageFilterBar.setVisibility(View.VISIBLE);
+
+        // Build unified item list from largeCache or dupCache
+        List<PhoneAnalyzer.FileEntry> source = new ArrayList<>();
+        final Map<String, String> titleOverride = new HashMap<>();
+        if ("large".equals(storageScanMode)) {
+            source.addAll(largeCache);
+        } else if ("dup".equals(storageScanMode)) {
+            for (PhoneAnalyzer.DupGroup g : dupCache) {
+                String origName = g.paths.isEmpty() ? "" : new File(g.paths.get(0)).getName();
+                for (int j = 1; j < g.paths.size(); j++) {
+                    String p = g.paths.get(j);
+                    File f = new File(p);
+                    PhoneAnalyzer.FileEntry fe = new PhoneAnalyzer.FileEntry();
+                    fe.name = f.getName();
+                    fe.path = p;
+                    fe.sizeBytes = g.fileSize;
+                    fe.modifiedMs = f.exists() ? f.lastModified() : 0L;
+                    fe.category = PhoneAnalyzer.classifyFileCategory(fe.name);
+                    source.add(fe);
+                    titleOverride.put(p, "[副本] " + fe.name + "（原件：" + origName + "）");
+                }
+            }
+        }
+
+        // Count per category & populate chips
+        Map<String, Integer> catCounts = new HashMap<>();
+        for (PhoneAnalyzer.FileEntry fe : source) {
+            Integer prev = catCounts.get(fe.category);
+            catCounts.put(fe.category, prev == null ? 1 : prev + 1);
+        }
+        llStorageFilterChips.removeAllViews();
+        String[] catOrder = { "all", "video", "image", "apk", "doc", "audio", "other" };
+        for (final String catKey : catOrder) {
+            int cnt = "all".equals(catKey) ? source.size() : (catCounts.containsKey(catKey) ? catCounts.get(catKey) : 0);
+            if (!"all".equals(catKey) && cnt == 0) continue;
+            Button chip = new Button(this);
+            String label = ("all".equals(catKey) ? "全部" : PhoneAnalyzer.categoryLabel(catKey)) + " (" + cnt + ")";
+            chip.setText(label);
+            chip.setTextSize(11.5f);
+            chip.setAllCaps(false);
+            chip.setIncludeFontPadding(false);
+            chip.setMinWidth(0);
+            chip.setMinHeight(0);
+            chip.setStateListAnimator(null);
+            chip.setPadding(ThemeHelper.dp(this, 10), ThemeHelper.dp(this, 5), ThemeHelper.dp(this, 10), ThemeHelper.dp(this, 5));
+            boolean active = catKey.equals(storageFilterCat);
+            if (active) stylePrimaryBtn(chip);
+            else styleSecondaryBtn(chip);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    storageFilterCat = catKey;
+                    renderFilteredStorageResults();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ThemeHelper.dp(this, 30));
+            lp.rightMargin = ThemeHelper.dp(this, 6);
+            llStorageFilterChips.addView(chip, lp);
+        }
+
+        // Filter by category + search keyword
+        String kw = etStorageSearch != null ? etStorageSearch.getText().toString().trim().toLowerCase(Locale.US) : "";
+        List<PhoneAnalyzer.FileEntry> filtered = new ArrayList<>();
+        for (PhoneAnalyzer.FileEntry fe : source) {
+            if (!"all".equals(storageFilterCat) && !storageFilterCat.equals(fe.category)) continue;
+            if (!kw.isEmpty()) {
+                boolean hit = (fe.name != null && fe.name.toLowerCase(Locale.US).contains(kw))
+                        || (fe.path != null && fe.path.toLowerCase(Locale.US).contains(kw))
+                        || PhoneAnalyzer.categoryLabel(fe.category).contains(kw);
+                if (!hit) continue;
+            }
+            filtered.add(fe);
+        }
+
+        // Sort
+        Collections.sort(filtered, new Comparator<PhoneAnalyzer.FileEntry>() {
+            @Override public int compare(PhoneAnalyzer.FileEntry a, PhoneAnalyzer.FileEntry b) {
+                if ("size_asc".equals(storageSortMode)) return Long.compare(a.sizeBytes, b.sizeBytes);
+                if ("time".equals(storageSortMode)) return Long.compare(b.modifiedMs, a.modifiedMs);
+                if ("name".equals(storageSortMode)) return String.valueOf(a.name).compareToIgnoreCase(String.valueOf(b.name));
+                if ("cat".equals(storageSortMode)) {
+                    int c = String.valueOf(a.category).compareTo(String.valueOf(b.category));
+                    return c != 0 ? c : Long.compare(b.sizeBytes, a.sizeBytes);
+                }
+                return Long.compare(b.sizeBytes, a.sizeBytes);
+            }
+        });
+
+        llStorageFiles.removeAllViews();
+        if (filtered.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("当前筛选/搜索条件下没有匹配文件");
+            empty.setTextColor(pal.muted);
+            empty.setTextSize(12.5f);
+            empty.setPadding(0, ThemeHelper.dp(this, 8), 0, ThemeHelper.dp(this, 8));
+            llStorageFiles.addView(empty);
+            return;
+        }
+
+        int showMax = Math.min(filtered.size(), 120);
+        String delLabel = "dup".equals(storageScanMode) ? "删除副本" : "删除";
+        for (int i = 0; i < showMax; i++) {
+            PhoneAnalyzer.FileEntry fe = filtered.get(i);
+            String title = titleOverride.containsKey(fe.path) ? titleOverride.get(fe.path) : fe.name;
+            String catTag = PhoneAnalyzer.categoryLabel(fe.category);
+            addFileActionCard("[" + catTag + "] " + title, fe.path, fe.sizeBytes, delLabel, new Runnable() {
+                @Override public void run() {
+                    if ("dup".equals(storageScanMode)) scanDupPhoneFiles();
+                    else scanLargePhoneFiles();
+                    scanStorageAsync();
+                }
+            });
+        }
     }
 
     private void confirmDeleteAllPhoneDups() {
