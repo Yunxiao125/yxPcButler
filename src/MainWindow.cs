@@ -22,7 +22,7 @@ namespace YxPcButler
 {
     public class MainWindow : Window
     {
-        public const string AppVersion = "1.2.3";
+        public const string AppVersion = "1.2.4";
         private const double NormalWidth = 439.0;
         private const double NormalHeight = 604.0;
 
@@ -213,6 +213,11 @@ namespace YxPcButler
         private readonly StackPanel _devicesPanel = new StackPanel();
         private readonly StackPanel _activityPanel = new StackPanel();
         private readonly List<string> _activityLog = new List<string>();
+        private Border _lanSwitchTrack;
+        private Border _lanSwitchThumb;
+        private TextBlock _lanSwitchStateTxt;
+        private Border _qrDisabledMask;
+        private Forms.ToolStripMenuItem _trayLanToggleItem;
         private readonly StackPanel _transferListPanel = new StackPanel();
         private readonly TextBlock _transferDirText = new TextBlock();
         private readonly TextBox _clipBox = new TextBox();
@@ -280,6 +285,7 @@ namespace YxPcButler
             _protection.PopupBlocked += (log) => Dispatcher.BeginInvoke(new Action(RefreshPopupRulesAndLogs));
             _server.DevicesChanged += () => Dispatcher.BeginInvoke(new Action(RefreshDevicesList));
             _server.WsCountChanged += () => Dispatcher.BeginInvoke(new Action(UpdateWsCountText));
+            _server.StateChanged += () => Dispatcher.BeginInvoke(new Action(UpdateLanSwitchUi));
             _remote.ActivityLogged += OnActivityLogged;
             _remote.FilesChanged += () => Dispatcher.BeginInvoke(new Action(RefreshTransferList));
             _remote.ClipboardChanged += (item) => Dispatcher.BeginInvoke(new Action(RefreshClipboardHistory));
@@ -2023,12 +2029,16 @@ namespace YxPcButler
             UniformGrid recParams = new UniformGrid { Columns = 3 };
             _recFpsBox = new ComboBox { Template = _darkComboTpl, FontSize = 10.8, Margin = new Thickness(0, 0, 3, 0) };
             _recFpsBox.Items.Add("5 fps"); _recFpsBox.Items.Add("10 fps"); _recFpsBox.Items.Add("15 fps"); _recFpsBox.Items.Add("24 fps"); _recFpsBox.SelectedIndex = 1;
+            _recFpsBox.SelectionChanged += (s, e) => SyncRecorderOptionsFromUi();
             _recQualityBox = new ComboBox { Template = _darkComboTpl, FontSize = 10.8, Margin = new Thickness(2, 0, 2, 0) };
             _recQualityBox.Items.Add("省流 60"); _recQualityBox.Items.Add("标准 76"); _recQualityBox.Items.Add("高清 90"); _recQualityBox.SelectedIndex = 1;
+            _recQualityBox.SelectionChanged += (s, e) => SyncRecorderOptionsFromUi();
             _recScaleBox = new ComboBox { Template = _darkComboTpl, FontSize = 10.8, Margin = new Thickness(3, 0, 0, 0) };
             _recScaleBox.Items.Add("1280p"); _recScaleBox.Items.Add("1600p"); _recScaleBox.Items.Add("原始画幅"); _recScaleBox.SelectedIndex = 0;
+            _recScaleBox.SelectionChanged += (s, e) => SyncRecorderOptionsFromUi();
             recParams.Children.Add(_recFpsBox); recParams.Children.Add(_recQualityBox); recParams.Children.Add(_recScaleBox);
             rcs.Children.Add(recParams);
+            ScreenRecorder.OptionsChanged += () => Dispatcher.BeginInvoke(new Action(SyncUiCombosFromRecorderOptions));
 
             _recStatusText = new TextBlock { Text = "保存目录：视频\\yxPcButler\\（AVI/MJPG）", FontSize = 10.5, Margin = new Thickness(0, 5, 0, 0) };
             _recStatusText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
@@ -2072,6 +2082,32 @@ namespace YxPcButler
             ss.Children.Add(addG); ss.Children.Add(_customShortcutsPanel); scCard.Child = ss; sp.Children.Add(scCard);
 
             sv.Content = sp; _pages["tools"] = sv;
+        }
+
+        private void SyncRecorderOptionsFromUi()
+        {
+            if (_syncingUi) return;
+            ScreenRecordOptions opt = ReadRecorderOptions(ScreenRecorder.Options.Region);
+            ScreenRecorder.Options.Fps = opt.Fps;
+            ScreenRecorder.Options.Quality = opt.Quality;
+            ScreenRecorder.Options.MaxWidth = opt.MaxWidth;
+            ScreenRecorder.NotifyOptionsChanged();
+        }
+
+        private void SyncUiCombosFromRecorderOptions()
+        {
+            _syncingUi = true;
+            try
+            {
+                ScreenRecordOptions opt = ScreenRecorder.Options;
+                int[] fpsMap = new int[] { 5, 10, 15, 24 };
+                long[] qMap = new long[] { 60L, 76L, 90L };
+                int[] wMap = new int[] { 1280, 1600, 0 };
+                int fi = Array.IndexOf(fpsMap, opt.Fps); if (fi >= 0 && _recFpsBox != null) _recFpsBox.SelectedIndex = fi;
+                int qi = Array.IndexOf(qMap, opt.Quality); if (qi >= 0 && _recQualityBox != null) _recQualityBox.SelectedIndex = qi;
+                int wi = Array.IndexOf(wMap, opt.MaxWidth); if (wi >= 0 && _recScaleBox != null) _recScaleBox.SelectedIndex = wi;
+            }
+            finally { _syncingUi = false; }
         }
 
         private ScreenRecordOptions ReadRecorderOptions(System.Drawing.Rectangle region)
@@ -2170,12 +2206,52 @@ namespace YxPcButler
             StackPanel qStack = new StackPanel();
             Border qrCard = MakeCard(); qrCard.SetResourceReference(Border.BackgroundProperty, "HeroBgBrush");
             StackPanel qs = new StackPanel();
-            Border qrFrame = new Border { Background = Brushes.White, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(8), Width = 172, Height = 172, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 8) };
+
+            // Service switch header row (turn OFF LAN server & port listening when not needed)
+            DockPanel lanHdr = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            StackPanel switchRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand };
+            switchRight.ToolTip = "不用手机互联时可随时关闭，彻底停止局域网端口监听";
+            switchRight.MouseLeftButtonUp += (s, e) => SetLanServiceEnabled(!_cfg.LanServiceEnabled);
+            _lanSwitchStateTxt = new TextBlock { FontSize = 11.2, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+            _lanSwitchTrack = new Border { Width = 44, Height = 22, CornerRadius = new CornerRadius(11), Padding = new Thickness(2), BorderThickness = new Thickness(1) };
+            _lanSwitchThumb = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(8), Background = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+            _lanSwitchTrack.Child = _lanSwitchThumb;
+            switchRight.Children.Add(_lanSwitchStateTxt);
+            switchRight.Children.Add(_lanSwitchTrack);
+            DockPanel.SetDock(switchRight, Dock.Right);
+            lanHdr.Children.Add(switchRight);
+            StackPanel lanTitleCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            TextBlock lanTitle = new TextBlock { Text = "手机扫码配对服务", FontSize = 13, FontWeight = FontWeights.Bold };
+            lanTitle.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+            TextBlock lanSub = new TextBlock { Text = "不用时关闭开关，不监听局域网端口", FontSize = 10.2 };
+            lanSub.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            lanTitleCol.Children.Add(lanTitle);
+            lanTitleCol.Children.Add(lanSub);
+            lanHdr.Children.Add(lanTitleCol);
+            qs.Children.Add(lanHdr);
+
+            Border qrFrame = new Border { Background = Brushes.White, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(8), Width = 168, Height = 168, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 7) };
             qrFrame.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+            Grid qrBoxGrid = new Grid();
             RenderOptions.SetBitmapScalingMode(_qrImg, BitmapScalingMode.NearestNeighbor);
-            qrFrame.Child = _qrImg; qs.Children.Add(qrFrame);
+            qrBoxGrid.Children.Add(_qrImg);
+            _qrDisabledMask = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(236, 245, 250, 252)),
+                CornerRadius = new CornerRadius(8),
+                Visibility = Visibility.Collapsed,
+                Cursor = Cursors.Hand,
+            };
+            _qrDisabledMask.MouseLeftButtonUp += (s, e) => SetLanServiceEnabled(true);
+            StackPanel maskContent = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            TextBlock maskT1 = new TextBlock { Text = "配对服务已关闭", FontSize = 13, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(16, 44, 52)), HorizontalAlignment = HorizontalAlignment.Center };
+            TextBlock maskT2 = new TextBlock { Text = "点击此处或上方开关开启", FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromRgb(0, 143, 160)), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
+            maskContent.Children.Add(maskT1); maskContent.Children.Add(maskT2);
+            _qrDisabledMask.Child = maskContent;
+            qrBoxGrid.Children.Add(_qrDisabledMask);
+            qrFrame.Child = qrBoxGrid; qs.Children.Add(qrFrame);
             _onlineWsText.FontSize = 11.2; _onlineWsText.HorizontalAlignment = HorizontalAlignment.Center; _onlineWsText.Margin = new Thickness(0, 0, 0, 6);
-            _onlineWsText.SetResourceReference(TextBlock.ForegroundProperty, "GoodBrush"); qs.Children.Add(_onlineWsText);
+            qs.Children.Add(_onlineWsText);
             _ipCombo.Template = _darkComboTpl; _ipCombo.Margin = new Thickness(0, 0, 0, 5);
             _ipCombo.SelectionChanged += (s, e) => { if (_syncingUi) return; LanIpOption opt = _ipCombo.SelectedItem as LanIpOption; if (opt != null) { _cfg.PreferredLanIp = opt.Ip; ConfigStore.Save(_cfg); UpdateQrDisplayOnly(); } };
             qs.Children.Add(_ipCombo);
@@ -2186,13 +2262,16 @@ namespace YxPcButler
             _pinText.FontSize = 21; _pinText.FontWeight = FontWeights.Bold; _pinText.FontFamily = ThemeManager.BuildDisplayEnFont(); _pinText.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
             pinRow.Children.Add(pl); pinRow.Children.Add(_pinText); qs.Children.Add(pinRow);
             UniformGrid qBtns = new UniformGrid { Columns = 3 };
-            Button cpBtn = MakePrimaryButton("复制链接", (s, e) => { try { Clipboard.SetText(_server.GetPairingUrl()); ShowToast("已复制配对链接"); } catch { } });
+            Button cpBtn = MakePrimaryButton("复制链接", (s, e) => { if (!_cfg.LanServiceEnabled) { ShowToast("配对服务已关闭，请先开启上方开关"); return; } try { Clipboard.SetText(_server.GetPairingUrl()); ShowToast("已复制配对链接"); } catch { } });
             cpBtn.Padding = new Thickness(6, 5, 6, 5); cpBtn.FontSize = 11.2; cpBtn.Margin = new Thickness(0, 0, 3, 0);
             Button rfBtn = MakeButton("换配对码", false, (s, e) => { _cfg.PinCode = ConfigStore.GeneratePin(); ConfigStore.Save(_cfg); UpdateQrDisplayOnly(); ShowToast("新配对码：" + _cfg.PinCode); });
             rfBtn.Padding = new Thickness(6, 5, 6, 5); rfBtn.FontSize = 11.2; rfBtn.Margin = new Thickness(2, 0, 2, 0);
             Button fwBtn = MakeButton("防火墙", false, (s, e) => { string msg; LanServer.AddFirewallRuleElevated(_server.Port, out msg); ShowToast(msg); });
             fwBtn.Padding = new Thickness(6, 5, 6, 5); fwBtn.FontSize = 11.2; fwBtn.Margin = new Thickness(3, 0, 0, 0);
             qBtns.Children.Add(cpBtn); qBtns.Children.Add(rfBtn); qBtns.Children.Add(fwBtn); qs.Children.Add(qBtns);
+            TextBlock appHint = new TextBlock { Text = "可用微信/相机扫码，或使用配套安卓 App「云霄电脑管家」扫码直连", FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) };
+            appHint.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            qs.Children.Add(appHint);
             qrCard.Child = qs; qStack.Children.Add(qrCard);
             Border dCard = MakeCard(); StackPanel ds = new StackPanel();
             TextBlock dt = new TextBlock { Text = "已配对手机", FontSize = 12.8, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 4) }; dt.SetResourceReference(TextBlock.ForegroundProperty, "H2Brush");
@@ -2623,18 +2702,72 @@ namespace YxPcButler
                 _ipCombo.SelectedIndex = sel;
             }
             finally { _syncingUi = false; }
-            UpdateQrDisplayOnly(); UpdateWsCountText();
+            UpdateQrDisplayOnly(); UpdateLanSwitchUi();
+        }
+
+        private void SetLanServiceEnabled(bool enabled)
+        {
+            _cfg.LanServiceEnabled = enabled;
+            ConfigStore.Save(_cfg);
+            if (enabled) _server.Start();
+            else _server.Stop();
+            UpdateLanSwitchUi();
+            UpdateQrDisplayOnly();
+            ShowToast(enabled
+                ? string.Format("已开启手机扫码配对服务（端口 {0}）", _server.Port)
+                : "已关闭手机扫码配对服务，局域网端口已停止监听");
+        }
+
+        private void UpdateLanSwitchUi()
+        {
+            bool on = _cfg.LanServiceEnabled;
+            if (_lanSwitchStateTxt != null)
+            {
+                _lanSwitchStateTxt.Text = on ? "已开启" : "已关闭";
+                _lanSwitchStateTxt.SetResourceReference(TextBlock.ForegroundProperty, on ? "GoodBrush" : "MutedBrush");
+            }
+            if (_lanSwitchTrack != null)
+            {
+                _lanSwitchTrack.SetResourceReference(Border.BackgroundProperty, on ? "PrimaryBgBrush" : "Surface2Brush");
+                _lanSwitchTrack.SetResourceReference(Border.BorderBrushProperty, on ? "BorderStrongBrush" : "BorderBrush");
+            }
+            if (_lanSwitchThumb != null)
+                _lanSwitchThumb.HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            if (_qrDisabledMask != null)
+                _qrDisabledMask.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+            if (_qrImg != null)
+                _qrImg.Opacity = on ? 1.0 : 0.14;
+            _ipCombo.IsEnabled = on;
+            if (_trayLanToggleItem != null)
+                _trayLanToggleItem.Text = on ? "关闭手机扫码配对服务" : "开启手机扫码配对服务";
+            UpdateWsCountText();
         }
 
         private void UpdateQrDisplayOnly()
         {
-            string url = _server.GetPairingUrl(); _urlText.Text = url; _pinText.Text = _cfg.PinCode;
+            string url = _server.GetPairingUrl();
+            _urlText.Text = _cfg.LanServiceEnabled ? url : ("配对服务已关闭（开启后监听端口 " + _server.Port + "）");
+            _pinText.Text = _cfg.PinCode;
             try { _qrImg.Source = QrEncoder.RenderBitmapSource(url, 8, 3); } catch { }
         }
 
         private void UpdateWsCountText()
         {
-            _onlineWsText.Text = string.Format("服务：{0} (端口 {1}) · 在线 {2} 台", _server.IsRunning ? "运行中" : "未启动", _server.Port, _server.OnlineWsCount);
+            if (!_cfg.LanServiceEnabled)
+            {
+                _onlineWsText.Text = "服务：已关闭 · 不监听局域网端口";
+                _onlineWsText.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
+            }
+            else if (_server.IsRunning)
+            {
+                _onlineWsText.Text = string.Format("服务：运行中 (端口 {0}) · 在线 {1} 台", _server.Port, _server.OnlineWsCount);
+                _onlineWsText.SetResourceReference(TextBlock.ForegroundProperty, "GoodBrush");
+            }
+            else
+            {
+                _onlineWsText.Text = string.Format("服务：待启动 (端口 {0})", _server.Port);
+                _onlineWsText.SetResourceReference(TextBlock.ForegroundProperty, "GoodBrush");
+            }
         }
 
         private void RefreshDevicesList()
@@ -2715,6 +2848,9 @@ namespace YxPcButler
             Forms.ContextMenuStrip menu = new Forms.ContextMenuStrip();
             menu.Items.Add("打开主面板", null, (s, e) => Dispatcher.BeginInvoke(new Action(ShowPanel)));
             menu.Items.Add("手机扫码互联", null, (s, e) => Dispatcher.BeginInvoke(new Action(ShowPairingPage)));
+            _trayLanToggleItem = new Forms.ToolStripMenuItem(_cfg.LanServiceEnabled ? "关闭手机扫码配对服务" : "开启手机扫码配对服务");
+            _trayLanToggleItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() => SetLanServiceEnabled(!_cfg.LanServiceEnabled)));
+            menu.Items.Add(_trayLanToggleItem);
             menu.Items.Add("显示/隐藏悬浮球", null, (s, e) => Dispatcher.BeginInvoke(new Action(() => SetFloatingWidgetVisible(!_cfg.ShowFloatingWidget))));
             menu.Items.Add("一键释放内存", null, (s, e) => { long freed = Win32.OptimizeSystemMemory(); Dispatcher.BeginInvoke(new Action(() => ShowToast("已释放内存 " + FormatUtil.Bytes(freed)))); });
             menu.Items.Add("立即锁定屏幕", null, (s, e) => Win32.LockWorkStation());

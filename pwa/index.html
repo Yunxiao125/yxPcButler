@@ -230,7 +230,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
   </div>
   <div class="top-actions">
     <button class="chip-btn" id="themeBtn" onclick="cycleTheme()">圣白</button>
-    <button class="chip-btn" onclick="openInstallHint()">安装</button>
+    <button class="chip-btn" id="installChipBtn" onclick="handleInstallOrSwitch()">安装</button>
   </div>
 </header>
 
@@ -627,9 +627,14 @@ async function pairWithPin(pin) {
     const j = await r.json();
     if (!j.ok) { pinBuf = ""; renderPinDots(); document.getElementById("pairErr").textContent = j.error || "配对失败"; return; }
     token = j.token; localStorage.setItem("yx_token", token);
+    if (window.yxNative && window.yxNative.saveToken) try { window.yxNative.saveToken(token, j.hostname || ""); } catch (e) {}
     document.getElementById("pairOverlay").classList.remove("show");
     toast("已连接 " + (j.hostname || "")); bootstrapAuthed();
   } catch (e) { document.getElementById("pairErr").textContent = "无法连接电脑端"; }
+}
+function handleInstallOrSwitch() {
+  if (window.yxNative && window.yxNative.openHub) { window.yxNative.openHub(); return; }
+  openInstallHint();
 }
 function openInstallHint() { showConfirm("添加到手机主屏幕", "点击浏览器分享/菜单按钮 →「添加到主屏幕」，即可像原生 App 一样全屏运行云霄电脑管家！", () => {}); }
 let cmCb = null;
@@ -685,7 +690,7 @@ function connectWs() {
       else if (m.type === "files" && currentTab === "files") renderFiles(m.files || []);
     } catch (e) {}
   };
-  ws.onclose = () => { document.getElementById("connDot").classList.remove("on"); document.getElementById("connText").textContent = "重连中…"; clearTimeout(wsRetry); wsRetry = setTimeout(connectWs, 2200); };
+  ws.onclose = () => { document.getElementById("connDot").classList.remove("on"); document.getElementById("connText").textContent = window.yxNative ? "已断开 · 点右上角切电脑" : "重连中…"; clearTimeout(wsRetry); wsRetry = setTimeout(connectWs, 2200); };
 }
 
 function drawSpark(id, arr) {
@@ -999,6 +1004,16 @@ async function bootstrapAuthed() {
 }
 (function init() {
   if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if (window.yxNative) {
+    const ic = document.getElementById("installChipBtn");
+    if (ic) ic.textContent = "切电脑";
+    if (!token && window.yxNative.getSavedToken) {
+      try {
+        const st = window.yxNative.getSavedToken();
+        if (st) { token = st; localStorage.setItem("yx_token", st); }
+      } catch (e) {}
+    }
+  }
   const p = new URLSearchParams(location.search).get("pin");
   if (p && /^\d{6}$/.test(p)) { history.replaceState({}, "", location.pathname); pairWithPin(p); return; }
   if (token) bootstrapAuthed(); else showPairOverlay();

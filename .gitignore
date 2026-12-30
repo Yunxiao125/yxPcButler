@@ -3,6 +3,12 @@ build/out/
 build/res_cache/
 build/logo_base.png
 transfers/
+mobile/.gradle/
+mobile/build/
+mobile/app/build/
+mobile/local.properties
+*.jks
+*.keystore
 *.log
 *.user
 *.suo

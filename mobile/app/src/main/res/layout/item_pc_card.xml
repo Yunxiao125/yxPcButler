@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="8dp"
+    android:background="@drawable/bg_input"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="10dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/tvPcName"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="DESKTOP-PC"
+            android:textColor="@color/yx_text_strong"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvPcMeta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="192.168.1.2:19527 · 检测中"
+            android:textColor="@color/yx_muted"
+            android:textSize="11.5sp" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/btnPcConnect"
+        android:layout_width="wrap_content"
+        android:layout_height="34dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_primary_btn"
+        android:minWidth="58dp"
+        android:paddingLeft="10dp"
+        android:paddingRight="10dp"
+        android:text="连接"
+        android:textColor="#FFFFFF"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <Button
+        android:id="@+id/btnPcRemove"
+        android:layout_width="wrap_content"
+        android:layout_height="34dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_secondary_btn"
+        android:minWidth="46dp"
+        android:paddingLeft="8dp"
+        android:paddingRight="8dp"
+        android:text="移除"
+        android:textColor="@color/yx_bad"
+        android:textSize="12sp" />
+</LinearLayout>

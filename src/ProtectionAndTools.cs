@@ -14,6 +14,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -920,6 +921,12 @@ namespace YxPcButler
         public static bool IsRecording { get { return _recording; } }
         public static string CurrentPath { get { return _currentPath; } }
         public static ScreenRecordOptions Options { get { return _lastOptions; } set { if (value != null) _lastOptions = value; } }
+        public static event Action OptionsChanged;
+        public static void NotifyOptionsChanged()
+        {
+            Action h = OptionsChanged;
+            if (h != null) h();
+        }
         public static int ElapsedSeconds { get { return _recording ? Math.Max(0, (int)(DateTime.UtcNow - _startedAt).TotalSeconds) : 0; } }
 
         public static event Action<bool, string> StateChanged;
@@ -1208,32 +1215,71 @@ namespace YxPcButler
     }
 
     /// <summary>
-    /// Microsoft PC Manager style compact floating desktop boost pill widget with full theme resources & animations.
+    /// Microsoft PC Manager style compact floating desktop boost pill widget with:
+    /// - Clickable ring/boost zone
+    /// - Dedicated blank double-click/drag zone (no accidental boost on double-click)
+    /// - Hover/click expand triangle with region recorder, parameter toggles, and folded screenshot
+    /// - Auto-tuck into a peeking RAM orb on screen edge when idle
     /// </summary>
     public class FloatingWidgetWindow : Window
     {
+        private const double ExpandedWidth = 178.0;
+        private const double DockedWidth = 56.0;
         private readonly MainWindow _mainWin;
         private readonly RingGaugeControl _ramRing = new RingGaugeControl(28, 3.6, 8.6);
         private readonly Border _pill = new Border();
         private readonly ScaleTransform _pillScale = new ScaleTransform(1.0, 1.0);
         private readonly DropShadowEffect _pillGlow = new DropShadowEffect();
-        private readonly Border _shotBtn = new Border();
-        private readonly ScaleTransform _shotScale = new ScaleTransform(1.0, 1.0);
-        private readonly TextBlock _shotTxt = new TextBlock();
+        private readonly Border _boostZone = new Border();
+        private readonly Border _gripZone = new Border();
+        private readonly Border _gripDivider = new Border();
+        private readonly Border _expandBtn = new Border();
+        private readonly TextBlock _expandTxt = new TextBlock();
         private readonly TextBlock _labelText = new TextBlock();
         private readonly DispatcherTimer _resetLabelTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.6) };
         private readonly DispatcherTimer _recTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.0) };
+        private readonly DispatcherTimer _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         private ThemeManager.Palette _pal;
         private System.Windows.Point _dragStart;
         private bool _mouseDown;
+        private bool _mouseStartedOnGrip;
         private bool _wasDragged;
+        private bool _isDocked;
+        private bool _dockRight = true;
+        private bool _isBoosting;
+        private bool _isPreviewMode;
+        private DateTime _lastActivityUtc = DateTime.UtcNow;
+        private DateTime _drawerLeaveUtc = DateTime.MinValue;
+        private DateTime _drawerAutoOpenedUtc = DateTime.MinValue;
+
+        // Expandable quick recorder drawer window
+        private Window _drawerWin;
+        private Border _drawerCard;
+        private TextBlock _drawerTitleTxt;
+        private Border _drawerCloseBtn;
+        private Border _drawerRegionBtn;
+        private TextBlock _drawerRegionTxt;
+        private Border _drawerFullBtn;
+        private TextBlock _drawerFullTxt;
+        private Border _drawerFpsBtn;
+        private TextBlock _drawerFpsTxt;
+        private Border _drawerQualBtn;
+        private TextBlock _drawerQualTxt;
+        private Border _drawerScaleBtn;
+        private TextBlock _drawerScaleTxt;
+        private Border _drawerPanelBtn;
+        private TextBlock _drawerPanelTxt;
+        private Border _drawerShotBtn;
+        private TextBlock _drawerShotTxt;
+        private TextBlock _drawerHintTxt;
+        private bool _drawerOpen;
 
         public event Action HideRequested;
 
         public FloatingWidgetWindow(MainWindow mainWin)
         {
             _mainWin = mainWin;
-            Width = 156;
+            Width = ExpandedWidth;
             Height = 56;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -1244,8 +1290,8 @@ namespace YxPcButler
             WindowStartupLocation = WindowStartupLocation.Manual;
 
             Rect wa = SystemParameters.WorkArea;
-            Left = Math.Max(wa.Left + 8, wa.Right - Width - 14);
-            Top = Math.Max(wa.Top + 8, wa.Bottom - Height - 60);
+            Left = Math.Max(wa.Left + 6, wa.Right - Width - 6);
+            Top = Math.Max(wa.Top + 6, wa.Bottom - Height - 60);
 
             _pillGlow.BlurRadius = 10;
             _pillGlow.ShadowDepth = 1;
@@ -1255,58 +1301,91 @@ namespace YxPcButler
             _pill.CornerRadius = new CornerRadius(20);
             _pill.BorderThickness = new Thickness(1.2);
             _pill.Margin = new Thickness(8);
-            _pill.Padding = new Thickness(6, 4, 7, 4);
+            _pill.Padding = new Thickness(6, 4, 6, 4);
             _pill.Height = 40;
             _pill.HorizontalAlignment = HorizontalAlignment.Center;
             _pill.VerticalAlignment = VerticalAlignment.Center;
-            _pill.Cursor = Cursors.Hand;
             _pill.Effect = _pillGlow;
             _pill.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
             _pill.RenderTransform = _pillScale;
-            _pill.ToolTip = "点击加速内存（带转圈光晕特效） · 双击打开主面板 · 右键全屏录屏";
 
-            StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            row.Children.Add(_ramRing);
+            StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 
+            // Zone 1: Ring + "加速" (click triggers boost, drag >= 4px moves pill)
+            _boostZone.Background = System.Windows.Media.Brushes.Transparent;
+            _boostZone.Cursor = Cursors.Hand;
+            _boostZone.HorizontalAlignment = HorizontalAlignment.Center;
+            _boostZone.Padding = new Thickness(0, 0, 4, 0);
+            _boostZone.ToolTip = "点击一键加速内存（带转圈光晕特效）";
+            StackPanel boostStack = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            boostStack.Children.Add(_ramRing);
             _labelText.Text = "加速";
             _labelText.FontSize = 12;
             _labelText.FontWeight = FontWeights.Bold;
-            _labelText.Margin = new Thickness(6, 0, 6, 0);
+            _labelText.Margin = new Thickness(6, 0, 2, 0);
             _labelText.VerticalAlignment = VerticalAlignment.Center;
-            row.Children.Add(_labelText);
+            boostStack.Children.Add(_labelText);
+            _boostZone.Child = boostStack;
+            row.Children.Add(_boostZone);
 
-            _shotBtn.Width = 24;
-            _shotBtn.Height = 24;
-            _shotBtn.CornerRadius = new CornerRadius(12);
-            _shotBtn.BorderThickness = new Thickness(1);
-            _shotBtn.Cursor = Cursors.Hand;
-            _shotBtn.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
-            _shotBtn.RenderTransform = _shotScale;
-            _shotBtn.ToolTip = "快捷截图（自动隐藏悬浮球防入镜）";
-            _shotTxt.Text = "✂";
-            _shotTxt.FontSize = 12;
-            _shotTxt.HorizontalAlignment = HorizontalAlignment.Center;
-            _shotTxt.VerticalAlignment = VerticalAlignment.Center;
-            _shotBtn.Child = _shotTxt;
-            _shotBtn.MouseEnter += (s, e) => AnimateScale(_shotScale, 1.16, 140);
-            _shotBtn.MouseLeave += (s, e) => AnimateScale(_shotScale, 1.0, 140);
-            _shotBtn.MouseLeftButtonDown += (s, e) => { e.Handled = true; AnimateScale(_shotScale, 0.84, 80); };
-            _shotBtn.MouseLeftButtonUp += (s, e) =>
+            // Zone 2: Dedicated blank space for double-click (open main panel) & clean dragging
+            _gripDivider.Width = 1;
+            _gripDivider.Height = 16;
+            _gripDivider.Margin = new Thickness(2, 0, 0, 0);
+            _gripDivider.VerticalAlignment = VerticalAlignment.Center;
+            _gripDivider.Opacity = 0.45;
+            row.Children.Add(_gripDivider);
+
+            _gripZone.Width = 28;
+            _gripZone.Height = 28;
+            _gripZone.Background = System.Windows.Media.Brushes.Transparent;
+            _gripZone.Cursor = Cursors.SizeAll;
+            _gripZone.ToolTip = "空白区：双击打开主面板 · 按住拖动";
+            row.Children.Add(_gripZone);
+
+            // Zone 3: Small expand triangle (hover auto-opens region recording, parameter & screenshot drawer)
+            _expandBtn.Width = 22;
+            _expandBtn.Height = 24;
+            _expandBtn.CornerRadius = new CornerRadius(11);
+            _expandBtn.BorderThickness = new Thickness(1);
+            _expandBtn.Cursor = Cursors.Hand;
+            _expandBtn.ToolTip = "指向自动展开：划区录屏、参数调节与框选截图";
+            _expandTxt.Text = "▲";
+            _expandTxt.FontSize = 9.5;
+            _expandTxt.HorizontalAlignment = HorizontalAlignment.Center;
+            _expandTxt.VerticalAlignment = VerticalAlignment.Center;
+            _expandBtn.Child = _expandTxt;
+            _expandBtn.MouseEnter += (s, e) =>
+            {
+                TouchActivity();
+                _drawerLeaveUtc = DateTime.MinValue;
+                if (!_drawerOpen)
+                {
+                    _drawerAutoOpenedUtc = DateTime.UtcNow;
+                    SetDrawerOpen(true);
+                }
+            };
+            _expandBtn.MouseLeftButtonDown += (s, e) => { e.Handled = true; TouchActivity(); };
+            _expandBtn.MouseLeftButtonUp += (s, e) =>
             {
                 e.Handled = true;
-                TriggerScreenshotWithFx();
+                TouchActivity();
+                if (_drawerOpen && (DateTime.UtcNow - _drawerAutoOpenedUtc).TotalMilliseconds <= 450) return;
+                ToggleDrawer();
             };
-            row.Children.Add(_shotBtn);
+            row.Children.Add(_expandBtn);
 
             _pill.Child = row;
             Content = _pill;
+
+            BuildDrawerWindow();
 
             // Default palette applied immediately so RingGaugeControl brushes always resolve!
             ApplyTheme("holywhite", "brush", "");
 
             ContextMenu cm = new ContextMenu();
             MenuItem mOpen = new MenuItem { Header = "打开主面板" };
-            mOpen.Click += (s, e) => _mainWin.ShowPanel();
+            mOpen.Click += (s, e) => { ExpandFromEdge(); _mainWin.ShowPanel(); };
             MenuItem mBoost = new MenuItem { Header = "一键加速内存" };
             mBoost.Click += (s, e) => TriggerBoost();
             MenuItem mShot = new MenuItem { Header = "内置区域截图" };
@@ -1314,11 +1393,11 @@ namespace YxPcButler
             MenuItem mFixSnip = new MenuItem { Header = "修复 Win+Shift+S" };
             mFixSnip.Click += (s, e) => { string d; ToolboxManager.RunBuiltinTool("fix_snip", out d); };
             MenuItem mRec = new MenuItem { Header = "全屏录屏 / 停止" };
-            mRec.Click += (s, e) => { string d; ScreenRecorder.ToggleRecording(out d); };
+            mRec.Click += (s, e) => { ExpandFromEdge(); string d; ScreenRecorder.ToggleRecording(out d); };
             MenuItem mRecRegion = new MenuItem { Header = "划定区域录屏" };
-            mRecRegion.Click += (s, e) => _mainWin.StartRegionRecordFromWidget();
+            mRecRegion.Click += (s, e) => { SetDrawerOpen(false); ExpandFromEdge(); _mainWin.StartRegionRecordFromWidget(); };
             MenuItem mHide = new MenuItem { Header = "隐藏悬浮球" };
-            mHide.Click += (s, e) => { Action h = HideRequested; if (h != null) h(); };
+            mHide.Click += (s, e) => { SetDrawerOpen(false); Action h = HideRequested; if (h != null) h(); };
             cm.Items.Add(mOpen);
             cm.Items.Add(mBoost);
             cm.Items.Add(mShot);
@@ -1329,19 +1408,69 @@ namespace YxPcButler
             cm.Items.Add(mHide);
             _pill.ContextMenu = cm;
 
-            _pill.MouseEnter += (s, e) => AnimateGlow(15, 0.45, 180);
+            _pill.MouseEnter += (s, e) =>
+            {
+                TouchActivity();
+                if (_isDocked) ExpandFromEdge();
+                AnimateGlow(15, 0.45, 180);
+            };
             _pill.MouseLeave += (s, e) => { if (!ScreenRecorder.IsRecording) AnimateGlow(10, 0.28, 220); };
 
-            _pill.MouseLeftButtonDown += (s, e) =>
+            _gripZone.MouseLeftButtonDown += (s, e) =>
             {
+                e.Handled = true;
+                TouchActivity();
                 if (e.ClickCount == 2)
                 {
                     _mouseDown = false;
+                    SetDrawerOpen(false);
                     _mainWin.ShowPanel();
                     return;
                 }
                 _dragStart = PointToScreen(e.GetPosition(this));
                 _mouseDown = true;
+                _mouseStartedOnGrip = true;
+                _wasDragged = false;
+                _gripZone.CaptureMouse();
+            };
+            _gripZone.MouseMove += (s, e) =>
+            {
+                if (!_mouseDown || e.LeftButton != MouseButtonState.Pressed) return;
+                System.Windows.Point cur = PointToScreen(e.GetPosition(this));
+                if (Math.Abs(cur.X - _dragStart.X) > 4 || Math.Abs(cur.Y - _dragStart.Y) > 4)
+                {
+                    _wasDragged = true;
+                    _mouseDown = false;
+                    TouchActivity();
+                    if (_gripZone.IsMouseCaptured) _gripZone.ReleaseMouseCapture();
+                    try { DragMove(); PositionDrawer(); TouchActivity(); } catch { }
+                }
+            };
+            _gripZone.MouseLeftButtonUp += (s, e) =>
+            {
+                e.Handled = true;
+                _mouseDown = false;
+                if (_gripZone.IsMouseCaptured) _gripZone.ReleaseMouseCapture();
+                if (_wasDragged) UpdateDockSideFromPosition();
+                _wasDragged = false;
+                _mouseStartedOnGrip = false;
+                TouchActivity();
+            };
+
+            _pill.MouseLeftButtonDown += (s, e) =>
+            {
+                TouchActivity();
+                if (_isDocked) ExpandFromEdge();
+                if (e.ClickCount == 2)
+                {
+                    _mouseDown = false;
+                    SetDrawerOpen(false);
+                    _mainWin.ShowPanel();
+                    return;
+                }
+                _dragStart = PointToScreen(e.GetPosition(this));
+                _mouseDown = true;
+                _mouseStartedOnGrip = false;
                 _wasDragged = false;
                 _pill.CaptureMouse();
             };
@@ -1353,15 +1482,20 @@ namespace YxPcButler
                 {
                     _wasDragged = true;
                     _mouseDown = false;
+                    TouchActivity();
                     if (_pill.IsMouseCaptured) _pill.ReleaseMouseCapture();
-                    try { DragMove(); } catch { }
+                    try { DragMove(); PositionDrawer(); TouchActivity(); } catch { }
                 }
             };
             _pill.MouseLeftButtonUp += (s, e) =>
             {
+                bool onGrip = _mouseStartedOnGrip;
                 _mouseDown = false;
+                _mouseStartedOnGrip = false;
                 if (_pill.IsMouseCaptured) _pill.ReleaseMouseCapture();
-                if (_wasDragged) { _wasDragged = false; return; }
+                TouchActivity();
+                if (_wasDragged) { _wasDragged = false; UpdateDockSideFromPosition(); return; }
+                if (onGrip) return;
                 if (ScreenRecorder.IsRecording)
                 {
                     string d;
@@ -1372,6 +1506,17 @@ namespace YxPcButler
                     TriggerBoost();
                 }
             };
+
+            IsVisibleChanged += (s, e) =>
+            {
+                if (!IsVisible) SetDrawerOpen(false);
+                else TouchActivity();
+            };
+            Closed += (s, e) => { _hoverTimer.Stop(); try { if (_drawerWin != null) _drawerWin.Close(); } catch { } };
+            ScreenRecorder.OptionsChanged += () => Dispatcher.BeginInvoke(new Action(SyncDrawerParamTexts));
+
+            _hoverTimer.Tick += OnHoverMonitorTick;
+            _hoverTimer.Start();
 
             _resetLabelTimer.Tick += (s, e) =>
             {
@@ -1390,9 +1535,11 @@ namespace YxPcButler
                 if (ScreenRecorder.IsRecording)
                 {
                     int sec = ScreenRecorder.ElapsedSeconds;
-                    _labelText.Text = string.Format("● {0:D2}:{1:D2}", sec / 60, sec % 60);
+                    string tm = string.Format("● {0:D2}:{1:D2}", sec / 60, sec % 60);
+                    _labelText.Text = tm;
                     _labelText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 48, 48));
                     _pill.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 48, 48));
+                    if (_drawerFullTxt != null) _drawerFullTxt.Text = "停止 " + string.Format("{0:D2}:{1:D2}", sec / 60, sec % 60);
                 }
                 else
                 {
@@ -1406,10 +1553,14 @@ namespace YxPcButler
                 {
                     if (isRec)
                     {
+                        TouchActivity();
+                        ExpandFromEdge();
                         _labelText.Text = "● 00:00";
                         _labelText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 48, 48));
                         _pill.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 48, 48));
                         _pillGlow.Color = System.Windows.Media.Color.FromRgb(220, 48, 48);
+                        if (_drawerFullTxt != null) _drawerFullTxt.Text = "停止 00:00";
+                        if (_drawerHintTxt != null) _drawerHintTxt.Text = "● 正在录制 · 点击停止即可保存至视频\\yxPcButler";
                         AnimateGlow(16, 0.65, 220);
                         _recTimer.Start();
                     }
@@ -1423,6 +1574,9 @@ namespace YxPcButler
                         }
                         _labelText.Text = "已录屏";
                         _labelText.Foreground = _pal != null ? new SolidColorBrush(_pal.Good) : System.Windows.Media.Brushes.SeaGreen;
+                        if (_drawerFullTxt != null) _drawerFullTxt.Text = "全屏录制";
+                        if (_drawerHintTxt != null && !string.IsNullOrEmpty(info))
+                            _drawerHintTxt.Text = "已保存：" + System.IO.Path.GetFileName(info);
                         _resetLabelTimer.Stop();
                         _resetLabelTimer.Start();
                     }
@@ -1430,9 +1584,337 @@ namespace YxPcButler
             };
         }
 
+        private void BuildDrawerWindow()
+        {
+            _drawerWin = new Window
+            {
+                Width = 248,
+                SizeToContent = SizeToContent.Height,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = System.Windows.Media.Brushes.Transparent,
+                Topmost = true,
+                ShowInTaskbar = false,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+            };
+
+            _drawerCard = new Border
+            {
+                CornerRadius = new CornerRadius(14),
+                BorderThickness = new Thickness(1.2),
+                Margin = new Thickness(6),
+                Padding = new Thickness(10, 9, 10, 9),
+                Effect = new DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Opacity = 0.25, Color = Colors.Black },
+            };
+
+            StackPanel root = new StackPanel();
+
+            DockPanel hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
+            _drawerCloseBtn = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Cursor = Cursors.Hand };
+            TextBlock closeTxt = new TextBlock { Text = "✕", FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            _drawerCloseBtn.Child = closeTxt;
+            _drawerCloseBtn.MouseLeftButtonUp += (s, e) => SetDrawerOpen(false);
+            DockPanel.SetDock(_drawerCloseBtn, Dock.Right); hdr.Children.Add(_drawerCloseBtn);
+
+            _drawerTitleTxt = new TextBlock { Text = "划区录屏 · 截图与参数", FontSize = 12, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+            hdr.Children.Add(_drawerTitleTxt);
+            root.Children.Add(hdr);
+
+            // Row 1: Region Record (primary) + Fullscreen Record / Stop
+            UniformGrid recRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 6) };
+            _drawerRegionBtn = MakeDrawerChip("▣ 划定区域录屏", true, out _drawerRegionTxt, () =>
+            {
+                SetDrawerOpen(false);
+                _mainWin.StartRegionRecordFromWidget();
+            });
+            _drawerRegionBtn.Margin = new Thickness(0, 0, 3, 0);
+            _drawerFullBtn = MakeDrawerChip("● 全屏录制", false, out _drawerFullTxt, () =>
+            {
+                string msg;
+                ScreenRecorder.ToggleRecording(out msg);
+            });
+            _drawerFullBtn.Margin = new Thickness(3, 0, 0, 0);
+            recRow.Children.Add(_drawerRegionBtn);
+            recRow.Children.Add(_drawerFullBtn);
+            root.Children.Add(recRow);
+
+            // Row 2: 3 cyclable recorder parameters (FPS / Quality / Resolution)
+            UniformGrid paramRow = new UniformGrid { Columns = 3, Margin = new Thickness(0, 0, 0, 6) };
+            _drawerFpsBtn = MakeDrawerChip("10 fps", false, out _drawerFpsTxt, CycleFps);
+            _drawerFpsBtn.Margin = new Thickness(0, 0, 2, 0); _drawerFpsBtn.ToolTip = "点击切换录制帧率 (5/10/15/24 fps)";
+            _drawerQualBtn = MakeDrawerChip("标准 76", false, out _drawerQualTxt, CycleQuality);
+            _drawerQualBtn.Margin = new Thickness(2, 0, 2, 0); _drawerQualBtn.ToolTip = "点击切换录制画质 (60/76/90)";
+            _drawerScaleBtn = MakeDrawerChip("1280p", false, out _drawerScaleTxt, CycleScale);
+            _drawerScaleBtn.Margin = new Thickness(2, 0, 0, 0); _drawerScaleBtn.ToolTip = "点击切换输出分辨率 (1280p/1600p/原始)";
+            paramRow.Children.Add(_drawerFpsBtn);
+            paramRow.Children.Add(_drawerQualBtn);
+            paramRow.Children.Add(_drawerScaleBtn);
+            root.Children.Add(paramRow);
+
+            // Row 3: Quick screenshot + Open main panel
+            UniformGrid toolRow = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, 0, 5) };
+            _drawerShotBtn = MakeDrawerChip("✂ 框选截图", false, out _drawerShotTxt, () =>
+            {
+                SetDrawerOpen(false);
+                TriggerScreenshotWithFx();
+            });
+            _drawerShotBtn.Margin = new Thickness(0, 0, 3, 0);
+            _drawerPanelBtn = MakeDrawerChip("打开主面板", false, out _drawerPanelTxt, () =>
+            {
+                SetDrawerOpen(false);
+                _mainWin.ShowPanel();
+            });
+            _drawerPanelBtn.Margin = new Thickness(3, 0, 0, 0);
+            toolRow.Children.Add(_drawerShotBtn);
+            toolRow.Children.Add(_drawerPanelBtn);
+            root.Children.Add(toolRow);
+
+            _drawerHintTxt = new TextBlock { Text = "保存至 视频\\yxPcButler\\ · 点击参数可循环切换", FontSize = 9.8, TextTrimming = TextTrimming.CharacterEllipsis };
+            root.Children.Add(_drawerHintTxt);
+
+            _drawerCard.Child = root;
+            _drawerWin.Content = _drawerCard;
+            SyncDrawerParamTexts();
+        }
+
+        private static Border MakeDrawerChip(string text, bool isPrimary, out TextBlock txtOut, Action onClick)
+        {
+            Border b = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(isPrimary ? 0 : 1),
+                Padding = new Thickness(6, 5, 6, 5),
+                Cursor = Cursors.Hand,
+            };
+            TextBlock tb = new TextBlock
+            {
+                Text = text,
+                FontSize = 10.8,
+                FontWeight = isPrimary ? FontWeights.Bold : FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            b.Child = tb;
+            b.MouseLeftButtonUp += (s, e) => { e.Handled = true; if (onClick != null) onClick(); };
+            txtOut = tb;
+            return b;
+        }
+
+        private void CycleFps()
+        {
+            int[] arr = new int[] { 5, 10, 15, 24 };
+            int idx = Array.IndexOf(arr, ScreenRecorder.Options.Fps);
+            ScreenRecorder.Options.Fps = arr[(idx + 1) % arr.Length];
+            ScreenRecorder.NotifyOptionsChanged();
+            SyncDrawerParamTexts();
+        }
+
+        private void CycleQuality()
+        {
+            long[] arr = new long[] { 60L, 76L, 90L };
+            int idx = Array.IndexOf(arr, ScreenRecorder.Options.Quality);
+            ScreenRecorder.Options.Quality = arr[(idx + 1) % arr.Length];
+            ScreenRecorder.NotifyOptionsChanged();
+            SyncDrawerParamTexts();
+        }
+
+        private void CycleScale()
+        {
+            int[] arr = new int[] { 1280, 1600, 0 };
+            int idx = Array.IndexOf(arr, ScreenRecorder.Options.MaxWidth);
+            ScreenRecorder.Options.MaxWidth = arr[(idx + 1) % arr.Length];
+            ScreenRecorder.NotifyOptionsChanged();
+            SyncDrawerParamTexts();
+        }
+
+        private void SyncDrawerParamTexts()
+        {
+            ScreenRecordOptions opt = ScreenRecorder.Options;
+            if (_drawerFpsTxt != null) _drawerFpsTxt.Text = opt.Fps + " fps";
+            if (_drawerQualTxt != null)
+                _drawerQualTxt.Text = opt.Quality <= 62 ? "省流 60" : (opt.Quality >= 88 ? "高清 90" : "标准 76");
+            if (_drawerScaleTxt != null)
+                _drawerScaleTxt.Text = opt.MaxWidth == 0 ? "原始画幅" : (opt.MaxWidth + "p");
+        }
+
+        public void SetPreviewMode(bool preview)
+        {
+            _isPreviewMode = preview;
+            if (preview) _hoverTimer.Stop();
+            else _hoverTimer.Start();
+        }
+
+        private void TouchActivity()
+        {
+            _lastActivityUtc = DateTime.UtcNow;
+        }
+
+        private void UpdateDockSideFromPosition()
+        {
+            try
+            {
+                Rect wa = SystemParameters.WorkArea;
+                double cx = Left + ActualWidth / 2.0;
+                _dockRight = cx >= (wa.Left + wa.Width / 2.0);
+            }
+            catch { }
+        }
+
+        public void DockToEdge()
+        {
+            if (_isDocked) return;
+            SetDrawerOpen(false);
+            UpdateDockSideFromPosition();
+            _isDocked = true;
+
+            _labelText.Visibility = Visibility.Collapsed;
+            _gripDivider.Visibility = Visibility.Collapsed;
+            _gripZone.Visibility = Visibility.Collapsed;
+            _expandBtn.Visibility = Visibility.Collapsed;
+
+            _boostZone.Padding = new Thickness(0);
+            _pill.Padding = new Thickness(0);
+            _pill.Width = 40;
+            Width = DockedWidth;
+
+            Rect wa = SystemParameters.WorkArea;
+            double top = Math.Max(wa.Top + 4, Math.Min(wa.Bottom - Height - 4, Top));
+            Top = top;
+            Left = _dockRight ? (wa.Right - 46) : (wa.Left - 10);
+            _pill.ToolTip = "云霄加速球 · 移入自动展开（双击开主面板 / 单击加速）";
+            AnimateGlow(8, 0.24, 240);
+        }
+
+        public void ExpandFromEdge()
+        {
+            TouchActivity();
+            if (!_isDocked) return;
+            _isDocked = false;
+
+            _labelText.Visibility = Visibility.Visible;
+            _gripDivider.Visibility = Visibility.Visible;
+            _gripZone.Visibility = Visibility.Visible;
+            _expandBtn.Visibility = Visibility.Visible;
+
+            _boostZone.Padding = new Thickness(0, 0, 4, 0);
+            _pill.Padding = new Thickness(6, 4, 6, 4);
+            _pill.Width = double.NaN;
+            Width = ExpandedWidth;
+
+            Rect wa = SystemParameters.WorkArea;
+            double top = Math.Max(wa.Top + 4, Math.Min(wa.Bottom - Height - 4, Top));
+            Top = top;
+            Left = _dockRight ? (wa.Right - ExpandedWidth - 6) : (wa.Left + 6);
+            _pill.ToolTip = null;
+            BouncePill();
+            AnimateGlow(14, 0.40, 180);
+        }
+
+        private static bool IsScreenPointInsideElement(System.Drawing.Point screenPt, FrameworkElement el, double pad)
+        {
+            if (el == null || !el.IsVisible) return false;
+            try
+            {
+                if (PresentationSource.FromVisual(el) == null) return false;
+                System.Windows.Point local = el.PointFromScreen(new System.Windows.Point(screenPt.X, screenPt.Y));
+                return local.X >= -pad && local.X <= el.ActualWidth + pad &&
+                       local.Y >= -pad && local.Y <= el.ActualHeight + pad;
+            }
+            catch { return false; }
+        }
+
+        private void OnHoverMonitorTick(object sender, EventArgs e)
+        {
+            if (!IsVisible || _isPreviewMode) return;
+            System.Drawing.Point mp = System.Windows.Forms.Control.MousePosition;
+            bool overPill = IsScreenPointInsideElement(mp, _pill, 4);
+            bool overExpand = !_isDocked && IsScreenPointInsideElement(mp, _expandBtn, 10);
+            bool overDrawer = _drawerOpen && IsScreenPointInsideElement(mp, _drawerCard, 10);
+            bool ctxOpen = _pill.ContextMenu != null && _pill.ContextMenu.IsOpen;
+
+            if (overPill || overExpand || overDrawer || _mouseDown || _isBoosting || ScreenRecorder.IsRecording || ctxOpen)
+            {
+                TouchActivity();
+                if (_isDocked && (overPill || overDrawer || _drawerOpen || _isBoosting || ScreenRecorder.IsRecording))
+                {
+                    ExpandFromEdge();
+                }
+            }
+
+            if (_drawerOpen)
+            {
+                if (overExpand || overDrawer || ctxOpen)
+                {
+                    _drawerLeaveUtc = DateTime.MinValue;
+                }
+                else
+                {
+                    if (_drawerLeaveUtc == DateTime.MinValue) _drawerLeaveUtc = DateTime.UtcNow;
+                    else if ((DateTime.UtcNow - _drawerLeaveUtc).TotalMilliseconds >= 420)
+                    {
+                        SetDrawerOpen(false);
+                    }
+                }
+            }
+            else if (!_isDocked && !_mouseDown && !_isBoosting && !ScreenRecorder.IsRecording && !ctxOpen)
+            {
+                if ((DateTime.UtcNow - _lastActivityUtc).TotalSeconds >= 2.8)
+                {
+                    DockToEdge();
+                }
+            }
+        }
+
+        public void ToggleDrawer()
+        {
+            SetDrawerOpen(!_drawerOpen);
+        }
+
+        public void SetDrawerOpen(bool open)
+        {
+            _drawerOpen = open;
+            _drawerLeaveUtc = DateTime.MinValue;
+            if (_expandTxt != null) _expandTxt.Text = open ? "▼" : "▲";
+            if (_drawerWin == null) return;
+            if (open)
+            {
+                ExpandFromEdge();
+                SyncDrawerParamTexts();
+                _drawerWin.Show();
+                PositionDrawer();
+            }
+            else
+            {
+                _drawerWin.Hide();
+            }
+        }
+
+        private void PositionDrawer()
+        {
+            if (!_drawerOpen || _drawerWin == null) return;
+            try
+            {
+                _drawerWin.UpdateLayout();
+                Rect wa = SystemParameters.WorkArea;
+                double dw = _drawerWin.ActualWidth > 40 ? _drawerWin.ActualWidth : 248;
+                double dh = _drawerWin.ActualHeight > 40 ? _drawerWin.ActualHeight : 155;
+                double left = Left + Width - dw;
+                if (left < wa.Left + 6) left = wa.Left + 6;
+                if (left + dw > wa.Right - 6) left = wa.Right - dw - 6;
+                double top = Top - dh + 10;
+                if (top < wa.Top + 6) top = Top + Height - 10;
+                _drawerWin.Left = left;
+                _drawerWin.Top = top;
+            }
+            catch { }
+        }
+
         public void ApplyTheme(string themeId, string fontKey, string customColor)
         {
-            ThemeManager.Apply(Resources, themeId, fontKey, customColor);
+            // Keep compact floating pill gauge high-contrast against its pill surface regardless of page custom text colors
+            ThemeManager.Apply(Resources, themeId, fontKey, "");
             ApplyPalette(ThemeManager.GetPalette(themeId));
         }
 
@@ -1447,9 +1929,44 @@ namespace YxPcButler
                 _pillGlow.Color = pal.Accent;
                 _labelText.Foreground = new SolidColorBrush(pal.TextStrong);
             }
-            _shotBtn.Background = new SolidColorBrush(pal.AccentSoft);
-            _shotBtn.BorderBrush = new SolidColorBrush(pal.Border);
-            _shotTxt.Foreground = new SolidColorBrush(pal.Accent);
+            _gripDivider.Background = new SolidColorBrush(pal.BorderStrong);
+            _expandBtn.Background = new SolidColorBrush(pal.Surface2);
+            _expandBtn.BorderBrush = new SolidColorBrush(pal.Border);
+            _expandTxt.Foreground = new SolidColorBrush(pal.Accent);
+
+            if (_drawerCard != null)
+            {
+                _drawerCard.Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(250, pal.Surface.R, pal.Surface.G, pal.Surface.B));
+                _drawerCard.BorderBrush = new SolidColorBrush(pal.BorderStrong);
+                _drawerTitleTxt.Foreground = new SolidColorBrush(pal.TextStrong);
+                _drawerHintTxt.Foreground = new SolidColorBrush(pal.Muted);
+
+                System.Windows.Media.LinearGradientBrush priBg = new System.Windows.Media.LinearGradientBrush(pal.PrimaryGradA, pal.PrimaryGradB, 0);
+                priBg.Freeze();
+                _drawerRegionBtn.Background = priBg;
+                _drawerRegionTxt.Foreground = new SolidColorBrush(pal.PrimaryFg);
+
+                Border[] secBtns = new Border[] { _drawerFullBtn, _drawerFpsBtn, _drawerQualBtn, _drawerScaleBtn, _drawerPanelBtn, _drawerCloseBtn };
+                TextBlock[] secTxts = new TextBlock[] { _drawerFullTxt, _drawerFpsTxt, _drawerQualTxt, _drawerScaleTxt, _drawerPanelTxt };
+                for (int i = 0; i < secBtns.Length; i++)
+                {
+                    if (secBtns[i] == null) continue;
+                    secBtns[i].Background = new SolidColorBrush(pal.Surface2);
+                    secBtns[i].BorderBrush = new SolidColorBrush(pal.Border);
+                }
+                for (int i = 0; i < secTxts.Length; i++)
+                {
+                    if (secTxts[i] != null) secTxts[i].Foreground = new SolidColorBrush(pal.TextStrong);
+                }
+                if (_drawerShotBtn != null)
+                {
+                    _drawerShotBtn.Background = new SolidColorBrush(pal.AccentSoft);
+                    _drawerShotBtn.BorderBrush = new SolidColorBrush(pal.BorderStrong);
+                    if (_drawerShotTxt != null) _drawerShotTxt.Foreground = new SolidColorBrush(pal.Accent);
+                }
+                TextBlock closeTb = _drawerCloseBtn.Child as TextBlock;
+                if (closeTb != null) closeTb.Foreground = new SolidColorBrush(pal.Muted);
+            }
         }
 
         private static void AnimateScale(ScaleTransform st, double target, int ms)
@@ -1502,8 +2019,9 @@ namespace YxPcButler
 
         private void TriggerScreenshotWithFx()
         {
+            TouchActivity();
+            ExpandFromEdge();
             BouncePill();
-            AnimateScale(_shotScale, 1.22, 120);
             if (_pal != null) _pill.BorderBrush = new SolidColorBrush(_pal.Accent);
             AnimateGlow(20, 0.88, 150);
             if (!ScreenRecorder.IsRecording) _labelText.Text = "截图中";
@@ -1516,7 +2034,7 @@ namespace YxPcButler
                 string savedPath, msg;
                 bool ok = ToolboxManager.CaptureRegionScreenshot(this, out savedPath, out msg);
                 Opacity = 1.0;
-                AnimateScale(_shotScale, 1.0, 180);
+                TouchActivity();
                 BouncePill();
                 if (!ScreenRecorder.IsRecording)
                 {
@@ -1531,6 +2049,9 @@ namespace YxPcButler
 
         private void TriggerBoost()
         {
+            TouchActivity();
+            ExpandFromEdge();
+            _isBoosting = true;
             _resetLabelTimer.Stop();
             _labelText.Text = "加速中";
             if (_pal != null) _labelText.Foreground = new SolidColorBrush(_pal.Accent);
@@ -1549,6 +2070,8 @@ namespace YxPcButler
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
+                    _isBoosting = false;
+                    TouchActivity();
                     _ramRing.SetSpinning(false);
                     BouncePill();
                     if (t.Status == TaskStatus.RanToCompletion)

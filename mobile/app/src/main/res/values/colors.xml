@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="yx_bg">#FFFFFF</color>
+    <color name="yx_bar">#EEF6FA</color>
+    <color name="yx_surface">#FFFFFF</color>
+    <color name="yx_surface2">#EAF3F7</color>
+    <color name="yx_border">#DAE8EE</color>
+    <color name="yx_teal">#008FA0</color>
+    <color name="yx_blue">#0078D4</color>
+    <color name="yx_green_teal">#00A896</color>
+    <color name="yx_text_strong">#081B22</color>
+    <color name="yx_text">#1E363E</color>
+    <color name="yx_muted">#5A7680</color>
+    <color name="yx_good">#0E9F74</color>
+    <color name="yx_warn">#D98A18</color>
+    <color name="yx_bad">#DC4C4C</color>
+</resources>

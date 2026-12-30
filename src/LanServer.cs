@@ -72,6 +72,7 @@ namespace YxPcButler
 
         public event Action DevicesChanged;
         public event Action WsCountChanged;
+        public event Action StateChanged;
 
         public LanServer(AppConfig cfg, TelemetryEngine telemetry, SystemButler butler, RemoteAndTransfer remote, ProtectionManager protection)
         {
@@ -125,6 +126,37 @@ namespace YxPcButler
 
             CancellationToken token = _cts.Token;
             Task.Factory.StartNew(() => AcceptLoop(token), TaskCreationOptions.LongRunning);
+            NotifyStateChanged();
+        }
+
+        public void Stop()
+        {
+            if (!IsRunning && _listener == null && _cts == null) return;
+            IsRunning = false;
+            CancellationTokenSource cts = _cts;
+            _cts = null;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch { }
+                try { cts.Dispose(); } catch { }
+            }
+            TcpListener listener = _listener;
+            _listener = null;
+            if (listener != null)
+            {
+                try { listener.Stop(); } catch { }
+            }
+            lock (_wsLock)
+            {
+                for (int i = 0; i < _wsClients.Count; i++)
+                {
+                    _wsClients[i].Closed = true;
+                    try { _wsClients[i].Client.Close(); } catch { }
+                }
+                _wsClients.Clear();
+            }
+            NotifyWsCount();
+            NotifyStateChanged();
         }
 
         private void AcceptLoop(CancellationToken ct)
@@ -467,7 +499,7 @@ namespace YxPcButler
                         {
                             { "ok", true },
                             { "app", "yxPcButler" },
-                            { "version", "1.2.3" },
+                            { "version", "1.2.4" },
                             { "hostname", Environment.MachineName },
                             { "port", Port },
                         });
@@ -517,7 +549,7 @@ namespace YxPcButler
                         { "ok", true },
                         { "token", tok },
                         { "hostname", Environment.MachineName },
-                        { "version", "1.2.3" },
+                        { "version", "1.2.4" },
                     });
                     return;
                 }
@@ -1084,6 +1116,12 @@ namespace YxPcButler
             if (h != null) h();
         }
 
+        private void NotifyStateChanged()
+        {
+            Action h = StateChanged;
+            if (h != null) h();
+        }
+
         // ---------------- Auth & Helpers ----------------
         private bool IsTokenValid(string token)
         {
@@ -1279,18 +1317,7 @@ namespace YxPcButler
 
         public void Dispose()
         {
-            IsRunning = false;
-            if (_cts != null) { try { _cts.Cancel(); } catch { } }
-            if (_listener != null) { try { _listener.Stop(); } catch { } }
-            lock (_wsLock)
-            {
-                for (int i = 0; i < _wsClients.Count; i++)
-                {
-                    _wsClients[i].Closed = true;
-                    try { _wsClients[i].Client.Close(); } catch { }
-                }
-                _wsClients.Clear();
-            }
+            Stop();
             _telemetry.Updated -= OnTelemetryUpdated;
             _remote.FilesChanged -= OnFilesChanged;
             _remote.ClipboardChanged -= OnClipboardChanged;

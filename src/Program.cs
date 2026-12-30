@@ -43,7 +43,11 @@ namespace YxPcButler
                 {
                     Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                     AppConfig cfg = ConfigStore.Load();
-                    if (isPreview && !string.IsNullOrEmpty(previewTheme)) cfg.Theme = previewTheme;
+                    if (isPreview && !string.IsNullOrEmpty(previewTheme))
+                    {
+                        cfg.Theme = previewTheme;
+                        cfg.CustomTextColor = "";
+                    }
                     TelemetryEngine telemetry = new TelemetryEngine();
                     SystemButler butler = new SystemButler();
                     RemoteAndTransfer remote = new RemoteAndTransfer(cfg);
@@ -55,7 +59,7 @@ namespace YxPcButler
                     if (!isPreview)
                     {
                         protection.StartPopupMonitor();
-                        server.Start();
+                        if (cfg.LanServiceEnabled) server.Start();
                     }
 
                     MainWindow mainWin = new MainWindow(cfg, telemetry, butler, remote, protection, server);
@@ -76,8 +80,13 @@ namespace YxPcButler
                         if (!string.IsNullOrEmpty(previewWidgetPath))
                         {
                             FloatingWidgetWindow pw = new FloatingWidgetWindow(mainWin);
+                            pw.SetPreviewMode(true);
                             pw.ApplyTheme(cfg.Theme, cfg.FontKey, cfg.CustomTextColor);
                             pw.Show();
+                            if (string.Equals(previewSub, "open", StringComparison.OrdinalIgnoreCase))
+                                pw.SetDrawerOpen(true);
+                            else if (string.Equals(previewSub, "dock", StringComparison.OrdinalIgnoreCase))
+                                pw.DockToEdge();
                             pw.UpdateMetrics(telemetry.Latest.RamPercent);
                             DispatcherTimer wTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
                             wTimer.Tick += (s, e) =>
@@ -86,10 +95,19 @@ namespace YxPcButler
                                 try
                                 {
                                     pw.UpdateLayout();
-                                    int ww = Math.Max(1, (int)Math.Ceiling(pw.ActualWidth));
-                                    int wh = Math.Max(1, (int)Math.Ceiling(pw.ActualHeight));
+                                    Window targetWin = string.Equals(previewSub, "open", StringComparison.OrdinalIgnoreCase)
+                                        ? (Window)pw.OwnedWindows.OfType<Window>().FirstOrDefault() ?? pw
+                                        : pw;
+                                    if (string.Equals(previewSub, "open", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        Window dr = Application.Current.Windows.OfType<Window>().FirstOrDefault(x => x != mainWin && x != pw);
+                                        if (dr != null) targetWin = dr;
+                                    }
+                                    targetWin.UpdateLayout();
+                                    int ww = Math.Max(1, (int)Math.Ceiling(targetWin.ActualWidth));
+                                    int wh = Math.Max(1, (int)Math.Ceiling(targetWin.ActualHeight));
                                     RenderTargetBitmap wrtb = new RenderTargetBitmap(ww, wh, 96, 96, PixelFormats.Pbgra32);
-                                    wrtb.Render(pw);
+                                    wrtb.Render(targetWin);
                                     PngBitmapEncoder wenc = new PngBitmapEncoder();
                                     wenc.Frames.Add(BitmapFrame.Create(wrtb));
                                     string wdir = Path.GetDirectoryName(previewWidgetPath);

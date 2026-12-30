@@ -60,6 +60,7 @@ namespace YxPcButler
         public bool PopupBlockEnabled { get; set; }
         public List<string> PopupRules { get; set; }
         public bool ShowFloatingWidget { get; set; }
+        public bool LanServiceEnabled { get; set; }
         public List<ShortcutItem> CustomShortcuts { get; set; }
         public List<PairedDevice> PairedDevices { get; set; }
 
@@ -82,6 +83,7 @@ namespace YxPcButler
             PopupBlockEnabled = true;
             PopupRules = new List<string>();
             ShowFloatingWidget = true;
+            LanServiceEnabled = true;
             CustomShortcuts = new List<ShortcutItem>();
             PairedDevices = new List<PairedDevice>();
         }
@@ -186,20 +188,24 @@ namespace YxPcButler
                 if (cfg.Port < 1024 || cfg.Port > 65535) cfg.Port = 19527;
                 if (string.IsNullOrEmpty(cfg.PinCode) || cfg.PinCode.Length != 6) cfg.PinCode = GeneratePin();
 
-                if (cfg.SchemaVersion < 4)
+                if (cfg.SchemaVersion < 5)
                 {
-                    if (cfg.SchemaVersion < 3)
+                    if (cfg.SchemaVersion < 4)
                     {
-                        cfg.Theme = "holywhite";
-                        cfg.FontKey = "brush";
-                        cfg.CustomTextColor = "";
-                        cfg.TrayHidden = false;
+                        if (cfg.SchemaVersion < 3)
+                        {
+                            cfg.Theme = "holywhite";
+                            cfg.FontKey = "brush";
+                            cfg.CustomTextColor = "";
+                            cfg.TrayHidden = false;
+                        }
+                        cfg.SmartBoostEnabled = true;
+                        if (cfg.SmartBoostRamThreshold < 50 || cfg.SmartBoostRamThreshold > 98) cfg.SmartBoostRamThreshold = 80;
+                        cfg.PopupBlockEnabled = true;
+                        cfg.ShowFloatingWidget = true;
                     }
-                    cfg.SmartBoostEnabled = true;
-                    if (cfg.SmartBoostRamThreshold < 50 || cfg.SmartBoostRamThreshold > 98) cfg.SmartBoostRamThreshold = 80;
-                    cfg.PopupBlockEnabled = true;
-                    cfg.ShowFloatingWidget = true;
-                    cfg.SchemaVersion = 4;
+                    cfg.LanServiceEnabled = true;
+                    cfg.SchemaVersion = 5;
                 }
                 if (cfg.PopupRules == null) cfg.PopupRules = new List<string>();
                 if (cfg.CustomShortcuts == null) cfg.CustomShortcuts = new List<ShortcutItem>();

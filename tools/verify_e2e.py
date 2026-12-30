@@ -130,8 +130,8 @@ def main():
     # Ping
     c, b, _ = http_req(base + "/api/ping")
     pj = json.loads(b)
-    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.3", f"Bad ping: {pj}"
-    print("[OK] /api/ping v1.2.3 OK")
+    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.4", f"Bad ping: {pj}"
+    print("[OK] /api/ping v1.2.4 OK")
 
     # Auth enforcement
     c, _, _ = http_req(base + "/api/telemetry")
