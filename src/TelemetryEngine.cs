@@ -250,7 +250,11 @@ namespace YxPcButler
                     _cachedInstalledApps = installed.Count;
                 }
                 catch { }
-                finally { _metaRefreshing = false; }
+                finally
+                {
+                    _metaRefreshing = false;
+                    Win32.TrimSelfMemory();
+                }
             });
             TriggerBatteryHealthRefresh(false);
         }

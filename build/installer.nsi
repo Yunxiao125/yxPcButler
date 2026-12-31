@@ -3,20 +3,20 @@
 !include "LogicLib.nsh"
 Unicode true
 
-!define APP_VERSION "1.2.7"
+!define APP_VERSION "1.2.12"
 
 Name "云霄电脑管家 yxPcButler v${APP_VERSION}"
 OutFile "..\dist\yxPcButler Setup ${APP_VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\yxPcButler"
 InstallDirRegKey HKCU "Software\yxPcButler" "InstallDir"
-RequestExecutionLevel user
+RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.2.7.0"
+VIProductVersion "1.2.12.0"
 VIAddVersionKey "ProductName" "yxPcButler"
 VIAddVersionKey "FileDescription" "云霄电脑管家安装程序"
 VIAddVersionKey "ProductVersion" "${APP_VERSION}"
-VIAddVersionKey "FileVersion" "1.2.7.0"
+VIAddVersionKey "FileVersion" "1.2.12.0"
 
 !define MUI_ICON "icon.ico"
 !define MUI_UNICON "icon.ico"

@@ -22,7 +22,7 @@ namespace YxPcButler
 {
     public class MainWindow : Window
     {
-        public const string AppVersion = "1.2.7";
+        public const string AppVersion = "1.2.12";
         private const double NormalWidth = 439.0;
         private const double NormalHeight = 604.0;
 
@@ -154,14 +154,25 @@ namespace YxPcButler
         private readonly StackPanel _popupRulesPanel = new StackPanel();
         private readonly StackPanel _popupLogPanel = new StackPanel();
 
-        // Page 4: 存储 (clean: 深度清理 / 大文件 / 重复文件)
+        // Page 4: 存储 (clean: 深度清理 / 大文件 / 重复文件 / 移动磁盘)
         private string _cleanSubMode = "junk";
         private Button _segJunkBtn;
         private Button _segLargeBtn;
         private Button _segDupBtn;
+        private Button _segUsbBtn;
         private Grid _junkSubPanel;
         private Grid _largeSubPanel;
         private Grid _dupSubPanel;
+        private Grid _usbSubPanel;
+        private readonly TextBlock _usbStatText = new TextBlock();
+        private readonly TextBlock _usbLogText = new TextBlock();
+        private readonly CheckBox _usbHideIconCheck = new CheckBox();
+        private readonly CheckBox _usbWatchEjectCheck = new CheckBox();
+        private readonly StackPanel _usbListPanel = new StackPanel();
+        private Button _btnUsbRefresh;
+        private bool _usbBusy;
+        private bool _usbLoadedOnce;
+        private List<UsbDiskDto> _usbDisksCache = new List<UsbDiskDto>();
         private readonly RingGaugeControl _junkRing = new RingGaugeControl(58, 5.8, 12);
         private readonly StackPanel _junkListPanel = new StackPanel();
         private readonly Dictionary<string, CheckBox> _junkChecks = new Dictionary<string, CheckBox>();
@@ -554,7 +565,7 @@ namespace YxPcButler
             TextBlock appName = new TextBlock { Text = "云霄电脑管家", FontSize = 13.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
             appName.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
             titleLeft.Children.Add(appName);
-            _titlePortTag.Text = " v" + AppVersion;
+            _titlePortTag.Text = " v" + AppVersion + (Win32.IsRunningAsAdmin() ? " · 管理员" : "");
             _titlePortTag.FontSize = 10;
             _titlePortTag.VerticalAlignment = VerticalAlignment.Center;
             _titlePortTag.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
@@ -1035,6 +1046,21 @@ namespace YxPcButler
             _filterAppsBtn.SetResourceReference(Button.BorderBrushProperty, _onlyAppsFilter ? "BorderStrongBrush" : "BorderBrush");
         }
 
+        private void kb_StartKill(int pid)
+        {
+            ShowToast("正在结束进程 PID " + pid + " …");
+            Task.Factory.StartNew(() =>
+            {
+                string msg;
+                _butler.KillProcess(pid, out msg);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    ShowToast(msg);
+                    RefreshProcesses();
+                }));
+            });
+        }
+
         private void RefreshProcesses()
         {
             Task.Factory.StartNew(() => _butler.GetProcesses(), TaskCreationOptions.LongRunning).ContinueWith(t =>
@@ -1095,7 +1121,7 @@ namespace YxPcButler
                     Button kb = MakeButton("结束", false, (s, e) =>
                     {
                         if (MessageBox.Show("确定结束进程「" + capturedName + "」(PID " + capturedPid + ")？", "确认结束进程", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-                        string msg; _butler.KillProcess(capturedPid, out msg); ShowToast(msg); RefreshProcesses();
+                        kb_StartKill(capturedPid);
                     });
                     kb.Padding = new Thickness(8, 2, 8, 2); kb.FontSize = 10.8; kb.Margin = new Thickness(6, 0, 0, 0); kb.VerticalAlignment = VerticalAlignment.Center;
                     DockPanel.SetDock(kb, Dock.Right); dp.Children.Add(kb);
@@ -1659,11 +1685,12 @@ namespace YxPcButler
 
             Border segWrap = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(3), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 7) };
             segWrap.SetResourceReference(Border.BackgroundProperty, "Surface2Brush"); segWrap.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-            UniformGrid segGrid = new UniformGrid { Columns = 3 };
-            _segJunkBtn = MakeButton("深度清理", false, (s, e) => SwitchCleanSub("junk")); _segJunkBtn.Padding = new Thickness(4, 4, 4, 4); _segJunkBtn.FontSize = 11.8;
-            _segLargeBtn = MakeButton("大文件", false, (s, e) => SwitchCleanSub("large")); _segLargeBtn.Padding = new Thickness(4, 4, 4, 4); _segLargeBtn.FontSize = 11.8;
-            _segDupBtn = MakeButton("重复文件", false, (s, e) => SwitchCleanSub("dup")); _segDupBtn.Padding = new Thickness(4, 4, 4, 4); _segDupBtn.FontSize = 11.8;
-            segGrid.Children.Add(_segJunkBtn); segGrid.Children.Add(_segLargeBtn); segGrid.Children.Add(_segDupBtn);
+            UniformGrid segGrid = new UniformGrid { Columns = 4 };
+            _segJunkBtn = MakeButton("深度清理", false, (s, e) => SwitchCleanSub("junk")); _segJunkBtn.Padding = new Thickness(3, 4, 3, 4); _segJunkBtn.FontSize = 11.4;
+            _segLargeBtn = MakeButton("大文件", false, (s, e) => SwitchCleanSub("large")); _segLargeBtn.Padding = new Thickness(3, 4, 3, 4); _segLargeBtn.FontSize = 11.4;
+            _segDupBtn = MakeButton("重复文件", false, (s, e) => SwitchCleanSub("dup")); _segDupBtn.Padding = new Thickness(3, 4, 3, 4); _segDupBtn.FontSize = 11.4;
+            _segUsbBtn = MakeButton("移动磁盘", false, (s, e) => SwitchCleanSub("usb")); _segUsbBtn.Padding = new Thickness(3, 4, 3, 4); _segUsbBtn.FontSize = 11.4;
+            segGrid.Children.Add(_segJunkBtn); segGrid.Children.Add(_segLargeBtn); segGrid.Children.Add(_segDupBtn); segGrid.Children.Add(_segUsbBtn);
             segWrap.Child = segGrid; Grid.SetRow(segWrap, 1); g.Children.Add(segWrap);
 
             Grid host = new Grid();
@@ -1728,7 +1755,81 @@ namespace YxPcButler
             ScrollViewer ds = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; ds.Content = _dupListPanel; Grid.SetRow(ds, 3); dg.Children.Add(ds);
             dCard.Child = dg; _dupSubPanel.Children.Add(dCard);
 
-            host.Children.Add(_junkSubPanel); host.Children.Add(_largeSubPanel); host.Children.Add(_dupSubPanel);
+            // Sub 4: USB 移动硬盘/U盘 弹出停转与免拔线恢复挂载
+            _usbSubPanel = new Grid();
+            Border uCard = MakeCard(); uCard.Margin = new Thickness(0); uCard.Padding = new Thickness(10, 8, 10, 8);
+            Grid ug = new Grid();
+            ug.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            ug.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            ug.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            ug.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            DockPanel uRow1 = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            _btnUsbRefresh = MakePrimaryButton("刷新设备", (s, e) => RefreshUsbDisks(true));
+            _btnUsbRefresh.Padding = new Thickness(10, 3, 10, 3); _btnUsbRefresh.FontSize = 11.2;
+            DockPanel.SetDock(_btnUsbRefresh, Dock.Right); uRow1.Children.Add(_btnUsbRefresh);
+            _usbStatText.Text = "USB 移动硬盘 / U盘弹出停转";
+            _usbStatText.FontSize = 11.5; _usbStatText.FontWeight = FontWeights.SemiBold;
+            _usbStatText.TextTrimming = TextTrimming.CharacterEllipsis;
+            _usbStatText.VerticalAlignment = VerticalAlignment.Center;
+            _usbStatText.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+            uRow1.Children.Add(_usbStatText);
+            Grid.SetRow(uRow1, 0); ug.Children.Add(uRow1);
+
+            _usbHideIconCheck.Content = "弹出后隐藏此电脑盘符图标（恢复时自动还原）";
+            _usbHideIconCheck.IsChecked = true;
+            _usbHideIconCheck.FontSize = 10.4;
+            _usbHideIconCheck.Margin = new Thickness(0, 0, 0, 3);
+            _usbHideIconCheck.SetResourceReference(CheckBox.ForegroundProperty, "MutedBrush");
+
+            _usbWatchEjectCheck.Content = "系统托盘弹出时自动联动卸载 NTFS 并停转马达";
+            _usbWatchEjectCheck.IsChecked = _cfg.UsbWatchSystemEject;
+            _usbWatchEjectCheck.FontSize = 10.4;
+            _usbWatchEjectCheck.SetResourceReference(CheckBox.ForegroundProperty, "MutedBrush");
+            _usbWatchEjectCheck.Checked += (s, e) =>
+            {
+                if (_syncingUi) return;
+                lock (_cfg) { _cfg.UsbWatchSystemEject = true; ConfigStore.Save(_cfg); }
+                string m = UsbDiskManager.StartEjectMonitor();
+                _usbLogText.Text = m;
+                ShowToast(m);
+            };
+            _usbWatchEjectCheck.Unchecked += (s, e) =>
+            {
+                if (_syncingUi) return;
+                lock (_cfg) { _cfg.UsbWatchSystemEject = false; ConfigStore.Save(_cfg); }
+                UsbDiskManager.StopEjectMonitor();
+                _usbLogText.Text = "已关闭系统托盘弹出联动停转监听。";
+                ShowToast("已关闭系统托盘弹出联动");
+            };
+
+            StackPanel uOptPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 5) };
+            uOptPanel.Children.Add(_usbHideIconCheck);
+            uOptPanel.Children.Add(_usbWatchEjectCheck);
+            Grid.SetRow(uOptPanel, 1); ug.Children.Add(uOptPanel);
+
+            UsbDiskManager.MonitorLog += (mlog) =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_usbLogText != null) _usbLogText.Text = mlog;
+                }));
+            };
+
+            ScrollViewer us = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            us.Content = _usbListPanel;
+            Grid.SetRow(us, 2); ug.Children.Add(us);
+
+            StackPanel uFoot = new StackPanel { Margin = new Thickness(0, 5, 0, 0) };
+            _usbLogText.Text = "支持 USB 机械盘脱机停转、SSD/U盘脱机卸载与免拔线恢复；内置与系统盘已隔离。";
+            _usbLogText.FontSize = 10; _usbLogText.TextWrapping = TextWrapping.Wrap;
+            _usbLogText.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
+            uFoot.Children.Add(_usbLogText);
+            Grid.SetRow(uFoot, 3); ug.Children.Add(uFoot);
+
+            uCard.Child = ug; _usbSubPanel.Children.Add(uCard);
+
+            host.Children.Add(_junkSubPanel); host.Children.Add(_largeSubPanel); host.Children.Add(_dupSubPanel); host.Children.Add(_usbSubPanel);
             Grid.SetRow(host, 2); g.Children.Add(host);
 
             Border drvCard = MakeCard();
@@ -1753,10 +1854,184 @@ namespace YxPcButler
             _junkSubPanel.Visibility = (sub == "junk") ? Visibility.Visible : Visibility.Collapsed;
             _largeSubPanel.Visibility = (sub == "large") ? Visibility.Visible : Visibility.Collapsed;
             _dupSubPanel.Visibility = (sub == "dup") ? Visibility.Visible : Visibility.Collapsed;
+            _usbSubPanel.Visibility = (sub == "usb") ? Visibility.Visible : Visibility.Collapsed;
             ApplySegStyle(_segJunkBtn, sub == "junk");
             ApplySegStyle(_segLargeBtn, sub == "large");
             ApplySegStyle(_segDupBtn, sub == "dup");
-            if (sub != "junk") PopulateDrivesCombo();
+            ApplySegStyle(_segUsbBtn, sub == "usb");
+            if (sub == "large" || sub == "dup") PopulateDrivesCombo();
+            if (sub == "usb" && !_usbLoadedOnce) RefreshUsbDisks(false);
+        }
+
+        private void RefreshUsbDisks(bool showToastNotice)
+        {
+            if (_usbBusy) return;
+            _usbLoadedOnce = true;
+            if (_btnUsbRefresh != null) _btnUsbRefresh.IsEnabled = false;
+            _usbStatText.Text = "正在扫描 USB 移动存储设备…";
+            Task.Factory.StartNew(() => UsbDiskManager.EnumerateAllUsbEntries(_cfg)).ContinueWith(t =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_btnUsbRefresh != null) _btnUsbRefresh.IsEnabled = true;
+                    _usbDisksCache = (t.Status == TaskStatus.RanToCompletion && t.Result != null) ? t.Result : new List<UsbDiskDto>();
+                    int ejectedCnt = 0;
+                    for (int i = 0; i < _usbDisksCache.Count; i++) if (_usbDisksCache[i].IsEjectedParent) ejectedCnt++;
+                    if (_usbDisksCache.Count > 0)
+                    {
+                        _usbStatText.Text = ejectedCnt > 0
+                            ? string.Format("识别 {0} 个设备（含 {1} 个系统弹出锁定）", _usbDisksCache.Count, ejectedCnt)
+                            : string.Format("已识别 {0} 个 USB 移动磁盘（系统盘已隔离）", _usbDisksCache.Count);
+                    }
+                    else
+                    {
+                        _usbStatText.Text = "当前未检测到联机或被弹出的 USB 磁盘";
+                    }
+                    RenderUsbDisks();
+                    if (showToastNotice) ShowToast("USB 移动磁盘列表已刷新（共 " + _usbDisksCache.Count + " 个）");
+                }));
+            });
+        }
+
+        private void RenderUsbDisks()
+        {
+            _usbListPanel.Children.Clear();
+            if (_usbDisksCache == null || _usbDisksCache.Count == 0)
+            {
+                Border emptyCard = new Border { CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1), Padding = new Thickness(10, 11, 10, 11), Margin = new Thickness(0, 4, 0, 4) };
+                emptyCard.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
+                emptyCard.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                StackPanel es = new StackPanel();
+                TextBlock e1 = new TextBlock { Text = "未检测到已接入并联机或系统弹出态的 USB 移动硬盘/U盘", FontSize = 11.4, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+                e1.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+                TextBlock e2 = new TextBlock { Text = "接入 USB 磁盘后点右上角「刷新设备」；若刚从系统托盘误点了弹出且列表仍空，可用历史缓存强制重置 USB 桥免拔线恢复。", FontSize = 10.1, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 6) };
+                e2.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+                es.Children.Add(e1); es.Children.Add(e2);
+                if (_cfg.UsbParentCache != null && _cfg.UsbParentCache.Count > 0)
+                {
+                    UsbParentCacheItem c0 = _cfg.UsbParentCache[0];
+                    Button cacheResetBtn = MakePrimaryButton("使用历史桥接缓存重置恢复（" + c0.Model + "）", (s, e) =>
+                    {
+                        RunUsbDiskAction(new UsbDiskDto
+                        {
+                            Number = -1,
+                            Model = c0.Model,
+                            ParentId = c0.ParentId,
+                            Letters = c0.Letters != null ? new List<string>(c0.Letters) : new List<string>(),
+                            IsEjectedParent = true,
+                        }, "reset");
+                    });
+                    cacheResetBtn.Padding = new Thickness(8, 5, 8, 5); cacheResetBtn.FontSize = 11;
+                    cacheResetBtn.IsEnabled = !_usbBusy;
+                    es.Children.Add(cacheResetBtn);
+                }
+                emptyCard.Child = es;
+                _usbListPanel.Children.Add(emptyCard);
+                return;
+            }
+
+            for (int i = 0; i < _usbDisksCache.Count; i++)
+            {
+                UsbDiskDto d = _usbDisksCache[i];
+                Border card = new Border { CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1), Padding = new Thickness(9, 7, 9, 7), Margin = new Thickness(0, 0, 0, 6) };
+                card.SetResourceReference(Border.BackgroundProperty, "Surface2Brush");
+                card.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                StackPanel cs = new StackPanel();
+
+                DockPanel top = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+                Border stBadge = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(6, 1, 6, 1), VerticalAlignment = VerticalAlignment.Center };
+                stBadge.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
+                string badgeTxt = d.IsEjectedParent ? "系统锁定" : (d.IsOffline ? "脱机停转" : "在线");
+                TextBlock stTxt = new TextBlock { Text = badgeTxt, FontSize = 10, FontWeight = FontWeights.Bold };
+                stTxt.SetResourceReference(TextBlock.ForegroundProperty, d.IsEjectedParent ? "BadBrush" : (d.IsOffline ? "WarnBrush" : "GoodBrush"));
+                stBadge.Child = stTxt;
+                DockPanel.SetDock(stBadge, Dock.Right); top.Children.Add(stBadge);
+
+                TextBlock title = new TextBlock { Text = string.Format("{0} · {1}", d.DisplayLetters, d.Model), FontSize = 11.6, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                title.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+                top.Children.Add(title);
+                cs.Children.Add(top);
+
+                string diskPrefix = d.Number >= 0 ? ("Disk " + d.Number) : "USB 桥接";
+                TextBlock meta = new TextBlock
+                {
+                    Text = string.Format("{0} · {1} · {2} · {3}", diskPrefix, d.Kind, d.SizeText, d.StatusText),
+                    FontSize = 10.2,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 0, 0, 5)
+                };
+                meta.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+                cs.Children.Add(meta);
+
+                if (d.IsEjectedParent)
+                {
+                    Button forceResetBtn = MakePrimaryButton("禁用再启用重置 USB 桥接（免拔线恢复）", (s, e) => RunUsbDiskAction(d, "reset"));
+                    forceResetBtn.Padding = new Thickness(8, 5, 8, 5); forceResetBtn.FontSize = 11;
+                    forceResetBtn.IsEnabled = !_usbBusy;
+                    cs.Children.Add(forceResetBtn);
+                }
+                else
+                {
+                    UniformGrid actRow = new UniformGrid { Columns = 3 };
+                    Button ejectBtn = MakePrimaryButton("弹出并停转", (s, e) => RunUsbDiskAction(d, "eject"));
+                    ejectBtn.Padding = new Thickness(4, 4, 4, 4); ejectBtn.FontSize = 10.8; ejectBtn.Margin = new Thickness(0, 0, 3, 0);
+                    ejectBtn.IsEnabled = !_usbBusy;
+                    Button restoreBtn = MakeButton("恢复挂载", false, (s, e) => RunUsbDiskAction(d, "restore"));
+                    restoreBtn.Padding = new Thickness(4, 4, 4, 4); restoreBtn.FontSize = 10.8; restoreBtn.Margin = new Thickness(2, 0, 2, 0);
+                    restoreBtn.IsEnabled = !_usbBusy;
+                    Button resetBtn = MakeButton("重置USB桥", false, (s, e) => RunUsbDiskAction(d, "reset"));
+                    resetBtn.Padding = new Thickness(4, 4, 4, 4); resetBtn.FontSize = 10.8; resetBtn.Margin = new Thickness(3, 0, 0, 0);
+                    resetBtn.IsEnabled = !_usbBusy;
+                    actRow.Children.Add(ejectBtn); actRow.Children.Add(restoreBtn); actRow.Children.Add(resetBtn);
+                    cs.Children.Add(actRow);
+                }
+
+                card.Child = cs;
+                _usbListPanel.Children.Add(card);
+            }
+        }
+
+        private void RunUsbDiskAction(UsbDiskDto disk, string mode)
+        {
+            if (_usbBusy || disk == null) return;
+            _usbBusy = true;
+            if (_btnUsbRefresh != null) _btnUsbRefresh.IsEnabled = false;
+            RenderUsbDisks();
+
+            bool hideIcons = _usbHideIconCheck.IsChecked == true;
+            if (mode == "eject")
+                _usbStatText.Text = "正在锁卷卸载 NTFS 并停转：" + disk.Model + "…";
+            else if (mode == "reset")
+                _usbStatText.Text = "正在管理员禁用+启用重置 USB 桥（约 15 秒）：" + disk.Model + "…";
+            else
+                _usbStatText.Text = "正在重新联机挂载：" + disk.Model + "…";
+
+            Task.Factory.StartNew(() =>
+            {
+                if (mode == "eject") return UsbDiskManager.EjectAndSpinDown(_cfg, disk.Number, hideIcons);
+                if (mode == "reset") return UsbDiskManager.AdminResetRestore(_cfg, disk.ParentId, disk.Letters, disk.Model);
+                return UsbDiskManager.RestoreAndMount(_cfg, disk.Number, disk.ParentId, false);
+            }).ContinueWith(t =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _usbBusy = false;
+                    if (_btnUsbRefresh != null) _btnUsbRefresh.IsEnabled = true;
+                    if (t.Status == TaskStatus.RanToCompletion && t.Result != null)
+                    {
+                        UsbOpResultDto r = t.Result;
+                        _usbLogText.Text = r.Message + (r.Logs != null && r.Logs.Count > 0 ? ("\n" + string.Join(" | ", r.Logs.ToArray())) : "");
+                        string okMsg = mode == "eject" ? "弹出停转完成：" : (mode == "reset" ? "USB 桥接重置成功：" : "恢复挂载成功：");
+                        ShowToast(r.Ok ? (okMsg + disk.Model) : "操作提示：请查看下方详情");
+                    }
+                    else
+                    {
+                        _usbLogText.Text = "操作执行异常，请重试。";
+                        ShowToast("移动磁盘操作异常");
+                    }
+                    RefreshUsbDisks(false);
+                }));
+            });
         }
 
         private void PopulateDrivesCombo()
@@ -2080,6 +2355,20 @@ namespace YxPcButler
             _widgetToggleCheck.Checked += (s, e) => { if (!_syncingUi) SetFloatingWidgetVisible(true); };
             _widgetToggleCheck.Unchecked += (s, e) => { if (!_syncingUi) SetFloatingWidgetVisible(false); };
             wCard.Child = _widgetToggleCheck; sp.Children.Add(wCard);
+
+            Border usbToolCard = MakeCard();
+            DockPanel usbToolRow = new DockPanel();
+            Button openUsbBtn = MakePrimaryButton("打开管理", (s, e) => { SwitchPage("clean"); SwitchCleanSub("usb"); });
+            openUsbBtn.Padding = new Thickness(11, 5, 11, 5); openUsbBtn.FontSize = 11.2; openUsbBtn.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(openUsbBtn, Dock.Right); usbToolRow.Children.Add(openUsbBtn);
+            StackPanel usbToolInfo = new StackPanel { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            TextBlock usbToolT = new TextBlock { Text = "移动硬盘 / U盘弹出停转助手", FontSize = 12.5, FontWeight = FontWeights.Bold };
+            usbToolT.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
+            TextBlock usbToolSub = new TextBlock { Text = "USB 机械盘脱机 + ATA 停转、免拔线一键恢复挂载", FontSize = 10.2, Margin = new Thickness(0, 1, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+            usbToolSub.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            usbToolInfo.Children.Add(usbToolT); usbToolInfo.Children.Add(usbToolSub);
+            usbToolRow.Children.Add(usbToolInfo);
+            usbToolCard.Child = usbToolRow; sp.Children.Add(usbToolCard);
 
             Border scCard = MakeCard();
             StackPanel ss = new StackPanel();
@@ -2894,7 +3183,7 @@ namespace YxPcButler
             ThemeManager.Apply(Resources, _cfg.Theme, _cfg.FontKey, _cfg.CustomTextColor);
             _yxWatermark.SetThemeAndFont(_cfg.Theme, _cfg.FontKey, _cfg.CustomTextColor);
             if (_widget != null) _widget.ApplyTheme(_cfg.Theme, _cfg.FontKey, _cfg.CustomTextColor);
-            SyncAppearanceButtons(); SwitchPage(_activePage); SwitchProcSub(_procSubMode); ApplyTelemetryToUi(_telemetry.Latest);
+            SyncAppearanceButtons(); SwitchPage(_activePage); SwitchProcSub(_procSubMode); SwitchCleanSub(_cleanSubMode); ApplyTelemetryToUi(_telemetry.Latest);
         }
 
         private void SyncAppearanceButtons()

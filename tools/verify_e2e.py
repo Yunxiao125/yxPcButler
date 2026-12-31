@@ -130,8 +130,8 @@ def main():
     # Ping
     c, b, _ = http_req(base + "/api/ping")
     pj = json.loads(b)
-    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.7", f"Bad ping: {pj}"
-    print("[OK] /api/ping v1.2.7 OK")
+    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.12", f"Bad ping: {pj}"
+    print("[OK] /api/ping v1.2.12 OK")
 
     # Auth enforcement
     c, _, _ = http_req(base + "/api/telemetry")
@@ -173,6 +173,16 @@ def main():
     c, b, _ = http_req(base + "/api/processes/kill", "POST", json.dumps({"pid": 4}).encode(),
                        dict(auth_hdr, **{"Content-Type": "application/json"}))
     assert c == 200 and json.loads(b)["ok"] is False, "Protected PID 4 should be blocked!"
+    # Verify killing a normal child process via /api/processes/kill without UAC
+    dummy = subprocess.Popen(["cmd.exe", "/c", "ping -n 30 127.0.0.1 >nul"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        c, b, _ = http_req(base + "/api/processes/kill", "POST", json.dumps({"pid": dummy.pid}).encode(),
+                           dict(auth_hdr, **{"Content-Type": "application/json"}))
+        kr = json.loads(b)
+        assert c == 200 and kr["ok"] is True, f"Normal process kill failed: {b}"
+    finally:
+        if dummy.poll() is None:
+            dummy.kill()
     c, b, _ = http_req(base + "/api/startup", headers=auth_hdr)
     st_items = json.loads(b)["items"]
     assert c == 200 and isinstance(st_items, list)
@@ -201,6 +211,12 @@ def main():
     c, b, _ = http_req(base + "/api/tools/run", "POST", json.dumps({"tool": "dns_flush"}).encode(),
                        dict(auth_hdr, **{"Content-Type": "application/json"}))
     assert c == 200 and json.loads(b)["ok"] is True, f"dns_flush failed: {b}"
+    c, b, _ = http_req(base + "/api/usb/disks", headers=auth_hdr)
+    ur = json.loads(b)
+    assert c == 200 and ur["ok"] is True and isinstance(ur["disks"], list) and "watchSystemEject" in ur, f"USB disks endpoint failed: {b}"
+    for ud in ur["disks"]:
+        assert "C" not in (ud.get("Letters") or []), f"System drive C: must never be in USB disks! {ud}"
+    print(f"[OK] USB Disk Assistant endpoint: {len(ur['disks'])} USB entry(ies), watchSystemEject={ur['watchSystemEject']}, monitorRunning={ur.get('monitorRunning')} (C: excluded)")
     # Verify built-in full-screen AVI/MJPG recorder (start -> 1.3s -> stop -> validate header -> cleanup)
     import time
     vid_dir = os.path.join(os.path.expanduser("~"), "Videos", "yxPcButler")

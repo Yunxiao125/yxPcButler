@@ -499,7 +499,7 @@ namespace YxPcButler
                         {
                             { "ok", true },
                             { "app", "yxPcButler" },
-                            { "version", "1.2.7" },
+                            { "version", "1.2.12" },
                             { "hostname", Environment.MachineName },
                             { "port", Port },
                         });
@@ -549,7 +549,7 @@ namespace YxPcButler
                         { "ok", true },
                         { "token", tok },
                         { "hostname", Environment.MachineName },
-                        { "version", "1.2.7" },
+                        { "version", "1.2.12" },
                     });
                     return;
                 }
@@ -829,6 +829,48 @@ namespace YxPcButler
                 string msg;
                 bool ok = ToolboxManager.RunBuiltinTool(tool, out msg);
                 SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", ok }, { "message", msg } });
+                return;
+            }
+            if (method == "GET" && path == "/api/usb/disks")
+            {
+                List<UsbDiskDto> disks = UsbDiskManager.EnumerateAllUsbEntries(_cfg);
+                SendJson(stream, "200 OK", new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "disks", disks },
+                    { "watchSystemEject", _cfg.UsbWatchSystemEject },
+                    { "monitorRunning", UsbDiskManager.IsEjectMonitorRunning },
+                });
+                return;
+            }
+            if (method == "POST" && path == "/api/usb/eject")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                int diskNum = GetInt(body, "diskNumber", -1);
+                bool hideLetters = GetBool(body, "hideLetters", true);
+                UsbOpResultDto r = UsbDiskManager.EjectAndSpinDown(_cfg, diskNum, hideLetters);
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", r.Ok }, { "result", r } });
+                return;
+            }
+            if (method == "POST" && path == "/api/usb/restore")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                int diskNum = GetInt(body, "diskNumber", -1);
+                string parentId = GetStr(body, "parentId", "");
+                bool forceReset = GetBool(body, "forceReset", false);
+                UsbOpResultDto r = UsbDiskManager.RestoreAndMount(_cfg, diskNum, parentId, forceReset);
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", r.Ok }, { "result", r } });
+                return;
+            }
+            if (method == "POST" && path == "/api/usb/watch")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                bool en = GetBool(body, "enabled", true);
+                lock (_cfg) { _cfg.UsbWatchSystemEject = en; ConfigStore.Save(_cfg); }
+                string msg;
+                if (en) msg = UsbDiskManager.StartEjectMonitor();
+                else { UsbDiskManager.StopEjectMonitor(); msg = "已关闭系统托盘弹出联动停转监听"; }
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", true }, { "watchSystemEject", en }, { "message", msg } });
                 return;
             }
             if (method == "POST" && path == "/api/junk/scan")

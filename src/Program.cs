@@ -18,6 +18,7 @@ namespace YxPcButler
         [STAThread]
         public static void Main(string[] args)
         {
+            Win32.EnableDebugPrivilege();
             string previewPath = GetArgValue(args, "--preview-ui");
             string previewWidgetPath = GetArgValue(args, "--preview-widget");
             string previewPage = GetArgValue(args, "--page");
@@ -61,6 +62,7 @@ namespace YxPcButler
                     {
                         protection.StartPopupMonitor();
                         if (cfg.LanServiceEnabled || forceLan) server.Start();
+                        if (cfg.UsbWatchSystemEject) UsbDiskManager.StartEjectMonitor();
                     }
 
                     MainWindow mainWin = new MainWindow(cfg, telemetry, butler, remote, protection, server);
@@ -193,6 +195,7 @@ namespace YxPcButler
                 }
                 finally
                 {
+                    try { UsbDiskManager.StopEjectMonitor(); } catch { }
                     if (activateEvent != null) activateEvent.Dispose();
                 }
             }

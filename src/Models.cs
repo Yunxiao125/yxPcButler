@@ -41,6 +41,21 @@ namespace YxPcButler
         }
     }
 
+    public class UsbParentCacheItem
+    {
+        public string ParentId { get; set; }
+        public string Model { get; set; }
+        public List<string> Letters { get; set; }
+        public long SizeBytes { get; set; }
+
+        public UsbParentCacheItem()
+        {
+            ParentId = "";
+            Model = "";
+            Letters = new List<string>();
+        }
+    }
+
     public class AppConfig
     {
         public int SchemaVersion { get; set; }
@@ -61,6 +76,11 @@ namespace YxPcButler
         public List<string> PopupRules { get; set; }
         public bool ShowFloatingWidget { get; set; }
         public bool LanServiceEnabled { get; set; }
+        public int UsbNoDrivesOurMask { get; set; }
+        public int UsbNoDrivesSavedMask { get; set; }
+        public bool UsbNoDrivesHadValue { get; set; }
+        public bool UsbWatchSystemEject { get; set; }
+        public List<UsbParentCacheItem> UsbParentCache { get; set; }
         public List<ShortcutItem> CustomShortcuts { get; set; }
         public List<PairedDevice> PairedDevices { get; set; }
 
@@ -84,6 +104,11 @@ namespace YxPcButler
             PopupRules = new List<string>();
             ShowFloatingWidget = true;
             LanServiceEnabled = true;
+            UsbNoDrivesOurMask = 0;
+            UsbNoDrivesSavedMask = 0;
+            UsbNoDrivesHadValue = false;
+            UsbWatchSystemEject = true;
+            UsbParentCache = new List<UsbParentCacheItem>();
             CustomShortcuts = new List<ShortcutItem>();
             PairedDevices = new List<PairedDevice>();
         }

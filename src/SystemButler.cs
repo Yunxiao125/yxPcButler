@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Management;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -320,11 +322,13 @@ namespace YxPcButler
                 message = "无法结束管家自身进程。";
                 return false;
             }
+            Win32.EnableDebugPrivilege();
+            string name = "PID " + pid;
             try
             {
                 using (Process p = Process.GetProcessById(pid))
                 {
-                    string name = p.ProcessName;
+                    name = p.ProcessName;
                     if (ProtectedNames.Contains(name))
                     {
                         message = string.Format("进程「{0}」为系统关键进程，已安全拦截。", name);
@@ -332,19 +336,157 @@ namespace YxPcButler
                     }
                     p.Kill();
                     p.WaitForExit(1500);
-                    message = string.Format("已结束进程 {0} (PID {1})。", name, pid);
-                    return true;
                 }
+            }
+            catch (Win32Exception)
+            {
+                // Fall through to service/taskkill below
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Fall through
             }
             catch (Exception ex)
             {
+                if (!Win32.IsPidAlive(pid))
+                {
+                    message = string.Format("已结束进程 {0} (PID {1})。", name, pid);
+                    return true;
+                }
                 message = "结束失败: " + ex.Message;
+                return false;
+            }
+
+            if (!Win32.IsPidAlive(pid))
+            {
+                message = string.Format("已结束进程 {0} (PID {1})。", name, pid);
+                return true;
+            }
+
+            // If this PID is a Windows Service (e.g. LocalSystem Session 0), try stopping the backing service + taskkill
+            string svcName = FindServiceNameByPid(pid);
+            if (Win32.IsRunningAsAdmin())
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(svcName))
+                    {
+                        using (Process sp = Process.Start(new ProcessStartInfo("sc.exe", "stop \"" + svcName + "\"")
+                        {
+                            CreateNoWindow = true,
+                            UseShellExecute = false,
+                        }))
+                        {
+                            if (sp != null) sp.WaitForExit(3500);
+                        }
+                    }
+                    if (Win32.IsPidAlive(pid))
+                    {
+                        using (Process tk = Process.Start(new ProcessStartInfo("taskkill.exe", "/F /PID " + pid)
+                        {
+                            CreateNoWindow = true,
+                            UseShellExecute = false,
+                        }))
+                        {
+                            if (tk != null) tk.WaitForExit(3500);
+                        }
+                    }
+                    Thread.Sleep(150);
+                    if (!Win32.IsPidAlive(pid))
+                    {
+                        message = string.IsNullOrEmpty(svcName)
+                            ? string.Format("已结束进程 {0} (PID {1})。", name, pid)
+                            : string.Format("已停止服务并结束 {0} (PID {1})。", svcName, pid);
+                        return true;
+                    }
+                }
+                catch { }
+            }
+
+            return KillProcessElevated(pid, name, svcName, out message);
+        }
+
+        private static string FindServiceNameByPid(int pid)
+        {
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT Name FROM Win32_Service WHERE ProcessId = " + pid))
+                {
+                    foreach (ManagementObject mo in s.Get())
+                    {
+                        string sn = Convert.ToString(mo["Name"] ?? "").Trim();
+                        if (!string.IsNullOrEmpty(sn)) return sn;
+                    }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        private static bool KillProcessElevated(int pid, string name, string svcName, out string message)
+        {
+            message = "";
+            try
+            {
+                string cmdArgs = !string.IsNullOrEmpty(svcName)
+                    ? string.Format("/c sc stop \"{0}\" >nul 2>&1 & taskkill /F /PID {1}", svcName.Replace("\"", ""), pid)
+                    : ("/c taskkill /F /PID " + pid);
+                ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", cmdArgs)
+                {
+                    Verb = "runas",
+                    UseShellExecute = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                };
+                using (Process ep = Process.Start(psi))
+                {
+                    if (ep != null) ep.WaitForExit(6000);
+                    Thread.Sleep(200);
+                    if (!Win32.IsPidAlive(pid))
+                    {
+                        message = string.Format("已通过管理员权限结束进程 {0} (PID {1})。", name, pid);
+                        return true;
+                    }
+                    message = string.Format("管理员权限仍无法结束「{0}」(PID {1})，可能受系统 PPL 或安全驱动保护。", name, pid);
+                    return false;
+                }
+            }
+            catch (Win32Exception uacEx)
+            {
+                if (uacEx.NativeErrorCode == 1223)
+                {
+                    message = string.Format("已取消管理员授权，无法结束高权限进程「{0}」(PID {1})。", name, pid);
+                }
+                else
+                {
+                    message = string.Format("请求管理员提权失败 ({0}): {1}", uacEx.NativeErrorCode, uacEx.Message);
+                }
+                return false;
+            }
+            catch (Exception ex)
+            {
+                message = "管理员提权结束失败: " + ex.Message;
                 return false;
             }
         }
 
         public bool GetOwnAutostart()
         {
+            try
+            {
+                using (Process p = Process.Start(new ProcessStartInfo("schtasks.exe", "/Query /TN \"" + OwnRunName + "\"")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                }))
+                {
+                    if (p != null)
+                    {
+                        p.WaitForExit(2000);
+                        if (p.ExitCode == 0) return true;
+                    }
+                }
+            }
+            catch { }
             try
             {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(HkcuRunPath, false))
@@ -360,17 +502,29 @@ namespace YxPcButler
         {
             try
             {
+                // Clean legacy HKCU Run entry since requireAdministrator apps launch reliably via HIGHEST Task Scheduler
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(HkcuRunPath, true))
                 {
-                    if (key == null) return;
-                    if (enable)
+                    if (key != null && key.GetValue(OwnRunName) != null) key.DeleteValue(OwnRunName, false);
+                }
+            }
+            catch { }
+            try
+            {
+                if (enable)
+                {
+                    string exe = Process.GetCurrentProcess().MainModule.FileName;
+                    string args = string.Format("/Create /TN \"{0}\" /TR \"\\\"{1}\\\" --hidden\" /SC ONLOGON /RL HIGHEST /F", OwnRunName, exe);
+                    using (Process p = Process.Start(new ProcessStartInfo("schtasks.exe", args) { CreateNoWindow = true, UseShellExecute = false }))
                     {
-                        string exe = Process.GetCurrentProcess().MainModule.FileName;
-                        key.SetValue(OwnRunName, "\"" + exe + "\" --hidden");
+                        if (p != null) p.WaitForExit(3000);
                     }
-                    else
+                }
+                else
+                {
+                    using (Process p = Process.Start(new ProcessStartInfo("schtasks.exe", "/Delete /TN \"" + OwnRunName + "\" /F") { CreateNoWindow = true, UseShellExecute = false }))
                     {
-                        if (key.GetValue(OwnRunName) != null) key.DeleteValue(OwnRunName, false);
+                        if (p != null) p.WaitForExit(3000);
                     }
                 }
             }
@@ -1040,24 +1194,28 @@ namespace YxPcButler
         {
             return Task.Factory.StartNew<List<JunkCategoryDto>>(() =>
             {
-                List<JunkCategoryDto> result = new List<JunkCategoryDto>();
-
-                result.Add(ScanCategory("temp", "系统与用户临时文件", "超过 30 分钟未修改的安全临时文件 (%TEMP%、Windows\\Temp)", true));
-                result.Add(ScanCategory("crash", "崩溃转储与错误报告", "CrashDumps 与 Windows WER 历史报告", true));
-                result.Add(ScanCategory("browser_cache", "浏览器纯网页缓存", "Edge / Chrome 静态图片与脚本缓存（绝不清除密码、Cookie、记录）", true));
-
-                long rbCount;
-                long rbBytes = Win32.GetRecycleBinInfo(out rbCount);
-                result.Add(new JunkCategoryDto
+                JunkCategoryDto c0 = null, c1 = null, c2 = null, c3 = null;
+                Task t0 = Task.Factory.StartNew(() => c0 = ScanCategory("temp", "系统与用户临时文件", "超过 30 分钟未修改的安全临时文件 (%TEMP%、Windows\\Temp)", true));
+                Task t1 = Task.Factory.StartNew(() => c1 = ScanCategory("crash", "崩溃转储与错误报告", "CrashDumps 与 Windows WER 历史报告", true));
+                Task t2 = Task.Factory.StartNew(() => c2 = ScanCategory("browser_cache", "浏览器纯网页缓存", "Edge / Chrome 静态图片与脚本缓存（绝不清除密码、Cookie、记录）", true));
+                Task t3 = Task.Factory.StartNew(() =>
                 {
-                    Id = "recycle_bin",
-                    Name = "Windows 回收站",
-                    Description = "清空回收站中已删除的冗余文件",
-                    FileCount = rbCount,
-                    TotalBytes = rbBytes,
-                    DefaultChecked = rbBytes > 0,
+                    long rbCount;
+                    long rbBytes = Win32.GetRecycleBinInfo(out rbCount);
+                    c3 = new JunkCategoryDto
+                    {
+                        Id = "recycle_bin",
+                        Name = "Windows 回收站",
+                        Description = "清空回收站中已删除的冗余文件",
+                        FileCount = rbCount,
+                        TotalBytes = rbBytes,
+                        DefaultChecked = rbBytes > 0,
+                    };
                 });
+                Task.WaitAll(t0, t1, t2, t3);
 
+                List<JunkCategoryDto> result = new List<JunkCategoryDto>(4);
+                result.Add(c0); result.Add(c1); result.Add(c2); result.Add(c3);
                 return result;
             });
         }
@@ -1072,7 +1230,9 @@ namespace YxPcButler
 
             for (int i = 0; i < dirs.Count; i++)
             {
-                ScanDirStats(dirs[i], cutoff, 30000, out count, ref bytes);
+                long dirCount;
+                ScanDirStats(dirs[i], cutoff, 30000, out dirCount, ref bytes);
+                count += dirCount;
             }
 
             return new JunkCategoryDto
@@ -1945,7 +2105,7 @@ namespace YxPcButler
         {
             try
             {
-                using (FileStream fs = File.OpenRead(path))
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 262144, FileOptions.SequentialScan))
                 using (SHA256 sha = SHA256.Create())
                 {
                     byte[] hash = sha.ComputeHash(fs);
