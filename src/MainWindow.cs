@@ -22,7 +22,7 @@ namespace YxPcButler
 {
     public class MainWindow : Window
     {
-        public const string AppVersion = "1.2.12";
+        public const string AppVersion = "1.2.14";
         private const double NormalWidth = 439.0;
         private const double NormalHeight = 604.0;
 
@@ -170,8 +170,10 @@ namespace YxPcButler
         private readonly CheckBox _usbWatchEjectCheck = new CheckBox();
         private readonly StackPanel _usbListPanel = new StackPanel();
         private Button _btnUsbRefresh;
+        private Button _btnUsbCtxMenu;
         private bool _usbBusy;
         private bool _usbLoadedOnce;
+        private double _usbLastScanMs;
         private List<UsbDiskDto> _usbDisksCache = new List<UsbDiskDto>();
         private readonly RingGaugeControl _junkRing = new RingGaugeControl(58, 5.8, 12);
         private readonly StackPanel _junkListPanel = new StackPanel();
@@ -1768,16 +1770,20 @@ namespace YxPcButler
             _btnUsbRefresh = MakePrimaryButton("刷新设备", (s, e) => RefreshUsbDisks(true));
             _btnUsbRefresh.Padding = new Thickness(10, 3, 10, 3); _btnUsbRefresh.FontSize = 11.2;
             DockPanel.SetDock(_btnUsbRefresh, Dock.Right); uRow1.Children.Add(_btnUsbRefresh);
+            _btnUsbCtxMenu = MakeButton("右键集成", false, (s, e) => ToggleUsbContextMenu());
+            _btnUsbCtxMenu.Padding = new Thickness(8, 3, 8, 3); _btnUsbCtxMenu.FontSize = 10.6; _btnUsbCtxMenu.Margin = new Thickness(0, 0, 5, 0);
+            DockPanel.SetDock(_btnUsbCtxMenu, Dock.Right); uRow1.Children.Add(_btnUsbCtxMenu);
+            SyncUsbContextMenuBtn();
             _usbStatText.Text = "USB 移动硬盘 / U盘弹出停转";
-            _usbStatText.FontSize = 11.5; _usbStatText.FontWeight = FontWeights.SemiBold;
+            _usbStatText.FontSize = 11.3; _usbStatText.FontWeight = FontWeights.SemiBold;
             _usbStatText.TextTrimming = TextTrimming.CharacterEllipsis;
             _usbStatText.VerticalAlignment = VerticalAlignment.Center;
             _usbStatText.SetResourceReference(TextBlock.ForegroundProperty, "TextStrongBrush");
             uRow1.Children.Add(_usbStatText);
             Grid.SetRow(uRow1, 0); ug.Children.Add(uRow1);
 
-            _usbHideIconCheck.Content = "弹出后隐藏此电脑盘符图标（恢复时自动还原）";
-            _usbHideIconCheck.IsChecked = true;
+            _usbHideIconCheck.Content = "脱机后临时隐藏此电脑盘符图标（拔线/重插/恢复自动还原）";
+            _usbHideIconCheck.IsChecked = false;
             _usbHideIconCheck.FontSize = 10.4;
             _usbHideIconCheck.Margin = new Thickness(0, 0, 0, 3);
             _usbHideIconCheck.SetResourceReference(CheckBox.ForegroundProperty, "MutedBrush");
@@ -1790,7 +1796,7 @@ namespace YxPcButler
             {
                 if (_syncingUi) return;
                 lock (_cfg) { _cfg.UsbWatchSystemEject = true; ConfigStore.Save(_cfg); }
-                string m = UsbDiskManager.StartEjectMonitor();
+                string m = UsbDiskManager.StartEjectMonitor(_cfg);
                 _usbLogText.Text = m;
                 ShowToast(m);
             };
@@ -1863,32 +1869,65 @@ namespace YxPcButler
             if (sub == "usb" && !_usbLoadedOnce) RefreshUsbDisks(false);
         }
 
+        private void SyncUsbContextMenuBtn()
+        {
+            if (_btnUsbCtxMenu == null) return;
+            bool reg, match;
+            string cmd;
+            UsbDiskManager.GetContextMenuStatus(out reg, out match, out cmd);
+            _btnUsbCtxMenu.Content = reg ? (match ? "右键已绑定" : "更新右键") : "绑定右键";
+            _btnUsbCtxMenu.ToolTip = reg ? ("当前绑定：" + cmd + "\n点击可刷新或移除此电脑右键菜单") : "一键为「此电脑」右键盘符添加「弹出并停转此盘」「恢复并挂载此盘」";
+        }
+
+        private void ToggleUsbContextMenu()
+        {
+            bool reg, match;
+            string cmd;
+            UsbDiskManager.GetContextMenuStatus(out reg, out match, out cmd);
+            string msg;
+            if (!reg || !match)
+                UsbDiskManager.InstallContextMenu(out msg);
+            else
+                UsbDiskManager.UninstallContextMenu(out msg);
+            SyncUsbContextMenuBtn();
+            if (_usbLogText != null) _usbLogText.Text = msg;
+            ShowToast(msg);
+        }
+
         private void RefreshUsbDisks(bool showToastNotice)
         {
             if (_usbBusy) return;
             _usbLoadedOnce = true;
             if (_btnUsbRefresh != null) _btnUsbRefresh.IsEnabled = false;
-            _usbStatText.Text = "正在扫描 USB 移动存储设备…";
-            Task.Factory.StartNew(() => UsbDiskManager.EnumerateAllUsbEntries(_cfg)).ContinueWith(t =>
+            _usbStatText.Text = "正在 Win32 原生枚举 USB 磁盘…";
+            Task.Factory.StartNew(() =>
+            {
+                double ms;
+                List<UsbDiskDto> list = UsbDiskManager.EnumerateAllUsbEntries(_cfg, out ms);
+                return Tuple.Create(list, ms);
+            }).ContinueWith(t =>
             {
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
                     if (_btnUsbRefresh != null) _btnUsbRefresh.IsEnabled = true;
-                    _usbDisksCache = (t.Status == TaskStatus.RanToCompletion && t.Result != null) ? t.Result : new List<UsbDiskDto>();
+                    _usbDisksCache = (t.Status == TaskStatus.RanToCompletion && t.Result != null && t.Result.Item1 != null)
+                        ? t.Result.Item1
+                        : new List<UsbDiskDto>();
+                    _usbLastScanMs = (t.Status == TaskStatus.RanToCompletion && t.Result != null) ? t.Result.Item2 : 0.0;
                     int ejectedCnt = 0;
                     for (int i = 0; i < _usbDisksCache.Count; i++) if (_usbDisksCache[i].IsEjectedParent) ejectedCnt++;
                     if (_usbDisksCache.Count > 0)
                     {
                         _usbStatText.Text = ejectedCnt > 0
-                            ? string.Format("识别 {0} 个设备（含 {1} 个系统弹出锁定）", _usbDisksCache.Count, ejectedCnt)
-                            : string.Format("已识别 {0} 个 USB 移动磁盘（系统盘已隔离）", _usbDisksCache.Count);
+                            ? string.Format("识别 {0} 个设备 · {1:F1}ms（含 {2} 个系统锁定）", _usbDisksCache.Count, _usbLastScanMs, ejectedCnt)
+                            : string.Format("识别 {0} 个 USB 磁盘 · 原生 {1:F1}ms", _usbDisksCache.Count, _usbLastScanMs);
                     }
                     else
                     {
-                        _usbStatText.Text = "当前未检测到联机或被弹出的 USB 磁盘";
+                        _usbStatText.Text = string.Format("未检测到 USB 磁盘 · 原生 {0:F1}ms", _usbLastScanMs);
                     }
                     RenderUsbDisks();
-                    if (showToastNotice) ShowToast("USB 移动磁盘列表已刷新（共 " + _usbDisksCache.Count + " 个）");
+                    if (showToastNotice) ShowToast(string.Format("USB 磁盘已刷新：{0} 个（{1:F1}ms）", _usbDisksCache.Count, _usbLastScanMs));
                 }));
             });
         }

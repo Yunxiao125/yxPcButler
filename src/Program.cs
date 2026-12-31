@@ -19,6 +19,23 @@ namespace YxPcButler
         public static void Main(string[] args)
         {
             Win32.EnableDebugPrivilege();
+            string usbEjectTarget = GetArgValue(args, "--usb-eject");
+            if (!string.IsNullOrEmpty(usbEjectTarget))
+            {
+                AppConfig ucfg = ConfigStore.Load();
+                UsbOpResultDto res = UsbDiskManager.EjectBySelector(ucfg, usbEjectTarget, false);
+                UsbDiskManager.ShowQuickUsbPopup("弹出并停转" + (res.Ok ? "成功" : "提示"), res.Message, res.Ok);
+                return;
+            }
+            string usbRestoreTarget = GetArgValue(args, "--usb-restore");
+            if (!string.IsNullOrEmpty(usbRestoreTarget))
+            {
+                AppConfig ucfg = ConfigStore.Load();
+                UsbOpResultDto res = UsbDiskManager.RestoreBySelector(ucfg, usbRestoreTarget);
+                UsbDiskManager.ShowQuickUsbPopup("恢复并挂载" + (res.Ok ? "成功" : "提示"), res.Message, res.Ok);
+                return;
+            }
+
             string previewPath = GetArgValue(args, "--preview-ui");
             string previewWidgetPath = GetArgValue(args, "--preview-widget");
             string previewPage = GetArgValue(args, "--page");
@@ -60,9 +77,10 @@ namespace YxPcButler
                     telemetry.Start();
                     if (!isPreview)
                     {
+                        UsbDiskManager.ReconcileHiddenDrives(cfg, null);
                         protection.StartPopupMonitor();
                         if (cfg.LanServiceEnabled || forceLan) server.Start();
-                        if (cfg.UsbWatchSystemEject) UsbDiskManager.StartEjectMonitor();
+                        if (cfg.UsbWatchSystemEject) UsbDiskManager.StartEjectMonitor(cfg);
                     }
 
                     MainWindow mainWin = new MainWindow(cfg, telemetry, butler, remote, protection, server);

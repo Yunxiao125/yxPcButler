@@ -1,12 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
-using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
@@ -76,6 +76,7 @@ namespace YxPcButler
         public bool OfflineVerified { get; set; }
         public bool DismountAll { get; set; }
         public bool UnplugSafe { get; set; }
+        public int CostMs { get; set; }
 
         public UsbOpResultDto()
         {
@@ -93,30 +94,62 @@ namespace YxPcButler
 
         private const uint IOCTL_SCSI_PASS_THROUGH_DIRECT = 0x0004D014u;
         private const uint IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400u;
+        private const uint IOCTL_STORAGE_GET_DEVICE_NUMBER = 0x002D1080u;
+        private const uint IOCTL_DISK_GET_DRIVE_GEOMETRY_EX = 0x000700A0u;
+        private const uint IOCTL_DISK_GET_DISK_ATTRIBUTES = 0x000700F0u;
+        private const uint IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS = 0x00560000u;
         private const uint IOCTL_VOLUME_OFFLINE = 0x0056C00Cu;
         private const uint IOCTL_VOLUME_ONLINE = 0x0056C008u;
-        private const uint IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS = 0x00560000u;
+        private const uint IOCTL_VOLUME_IS_OFFLINE = 0x00560010u;
         private const uint FSCTL_LOCK_VOLUME = 0x00090018u;
         private const uint FSCTL_DISMOUNT_VOLUME = 0x00090020u;
 
         private const int BUS_TYPE_USB = 7;
 
+        private const uint DIGCF_PRESENT = 0x02u;
+        private const uint DIGCF_DEVICEINTERFACE = 0x10u;
+        private const uint SPDRP_DEVICEDESC = 0u;
+        private const uint SPDRP_FRIENDLYNAME = 12u;
+
+        private const uint DN_HAS_PROBLEM = 0x00000400u;
+        private const uint CM_PROB_NEED_RESTART = 14u;
+        private const uint CM_PROB_DISABLED = 22u;
+        private const uint CM_PROB_HELD_FOR_EJECT = 47u;
+        private const uint CM_LOCATE_DEVNODE_NORMAL = 0u;
+        private const uint CM_LOCATE_DEVNODE_PHANTOM = 1u;
+
         private const int WM_DEVICECHANGE = 0x0219;
+        private const int DBT_DEVICEARRIVAL = 0x8000;
         private const int DBT_DEVICEQUERYREMOVE = 0x8001;
         private const int DBT_DEVICEQUERYREMOVEFAILED = 0x8002;
         private const int DBT_DEVICEREMOVECOMPLETE = 0x8004;
         private const int DBT_DEVTYP_VOLUME = 2;
 
-        private const uint CM_LOCATE_DEVNODE_NORMAL = 0u;
-        private const uint CM_LOCATE_DEVNODE_PHANTOM = 1u;
-        private const uint CM_PROB_NEED_RESTART = 14u;
-        private const uint CM_PROB_DISABLED = 22u;
-        private const uint CM_PROB_HELD_FOR_EJECT = 47u;
+        private static readonly Guid GUID_DEVINTERFACE_DISK = new Guid("53f56307-b6bf-11d0-94f2-00a0c91efb8b");
+        private static readonly Guid GUID_DEVCLASS_USB = new Guid("36fc9e60-c465-11cf-8056-444553540000");
 
         private static readonly byte[] ATA_STANDBY_IMMEDIATE_CDB = new byte[]
         {
             0x85, 0x06, 0x0C, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xA0, 0xE0, 0
         };
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SP_DEVINFO_DATA
+        {
+            public uint cbSize;
+            public Guid ClassGuid;
+            public uint DevInst;
+            public IntPtr Reserved;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SP_DEVICE_INTERFACE_DATA
+        {
+            public uint cbSize;
+            public Guid InterfaceClassGuid;
+            public uint Flags;
+            public IntPtr Reserved;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct SCSI_PASS_THROUGH_DIRECT
@@ -181,13 +214,25 @@ namespace YxPcButler
         private static extern bool FlushFileBuffers(SafeFileHandle hFile);
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        private static extern uint QueryDosDeviceW(string lpDeviceName, StringBuilder lpTargetPath, int ucchMax);
-
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool SetVolumeMountPointW(string lpszVolumeMountPoint, string lpszVolumeName);
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern uint GetDriveTypeW(string lpRootPathName);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindFirstVolumeW(StringBuilder lpszVolumeName, uint cchBufferLength);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool FindNextVolumeW(IntPtr hFindVolume, StringBuilder lpszVolumeName, uint cchBufferLength);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool FindVolumeClose(IntPtr hFindVolume);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool GetVolumePathNamesForVolumeNameW(string lpszVolumeName, char[] lpszVolumePathNames, uint cchBufferLength, out uint lpcchReturnLength);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool GetVolumeInformationW(string lpRootPathName, StringBuilder lpVolumeNameBuffer, uint nVolumeNameSize, IntPtr lpVolumeSerialNumber, IntPtr lpMaximumComponentLength, IntPtr lpFileSystemFlags, StringBuilder lpFileSystemNameBuffer, uint nFileSystemNameSize);
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
@@ -200,6 +245,27 @@ namespace YxPcButler
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool PostMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+
+        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr SetupDiGetClassDevsW(ref Guid ClassGuid, string Enumerator, IntPtr hwndParent, uint Flags);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern bool SetupDiEnumDeviceInfo(IntPtr DeviceInfoSet, uint MemberIndex, ref SP_DEVINFO_DATA DeviceInfoData);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern bool SetupDiEnumDeviceInterfaces(IntPtr DeviceInfoSet, IntPtr DeviceInfoData, ref Guid InterfaceClassGuid, uint MemberIndex, ref SP_DEVICE_INTERFACE_DATA DeviceInterfaceData);
+
+        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool SetupDiGetDeviceInterfaceDetailW(IntPtr DeviceInfoSet, ref SP_DEVICE_INTERFACE_DATA DeviceInterfaceData, IntPtr DeviceInterfaceDetailData, uint DeviceInterfaceDetailDataSize, out uint RequiredSize, ref SP_DEVINFO_DATA DeviceInfoData);
+
+        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool SetupDiGetDeviceRegistryPropertyW(IntPtr DeviceInfoSet, ref SP_DEVINFO_DATA DeviceInfoData, uint Property, IntPtr PropertyRegDataType, byte[] PropertyBuffer, uint PropertyBufferSize, out uint RequiredSize);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern bool SetupDiDestroyDeviceInfoList(IntPtr DeviceInfoSet);
 
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
         private static extern int CM_Locate_DevNodeW(out uint pdnDevInst, string pDeviceID, uint ulFlags);
@@ -228,6 +294,11 @@ namespace YxPcButler
             return sys.Length > 0 ? char.ToUpperInvariant(sys[0]).ToString() : "C";
         }
 
+        private static bool IsSystemLetter(string l)
+        {
+            return !string.IsNullOrEmpty(l) && string.Equals(l.Trim(), GetSystemDriveLetter(), StringComparison.OrdinalIgnoreCase);
+        }
+
         private static void ClassifyMedia(string model, string mediaType, long size, out string kind, out bool hasMotor)
         {
             string m = (mediaType ?? "").Trim().ToUpperInvariant();
@@ -238,7 +309,7 @@ namespace YxPcButler
                 hasMotor = true;
                 return;
             }
-            if (m == "SSD")
+            if (m == "SSD" || ml.Contains("ssd") || ml.Contains("nvme"))
             {
                 kind = "移动固态硬盘";
                 hasMotor = false;
@@ -255,208 +326,351 @@ namespace YxPcButler
             hasMotor = true;
         }
 
-        private static string ResolveParentDeviceIdFast(string pnpId)
+        private static SafeFileHandle OpenHandle(string path, uint desiredAccess)
         {
-            if (string.IsNullOrEmpty(pnpId)) return "";
-            try
+            SafeFileHandle h = CreateFileW(path, desiredAccess, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+            if (h != null && !h.IsInvalid) return h;
+            if (h != null) h.Dispose();
+            return null;
+        }
+
+        private static SafeFileHandle OpenRw(string path)
+        {
+            return OpenHandle(path, GENERIC_READ | GENERIC_WRITE);
+        }
+
+        private static string ReadAsciiCStr(byte[] data, int len, uint off)
+        {
+            if (off == 0 || off >= len) return "";
+            int end = (int)off;
+            while (end < len && data[end] != 0) end++;
+            return Encoding.ASCII.GetString(data, (int)off, end - (int)off).Trim();
+        }
+
+        private static void QueryStorageDescriptor(SafeFileHandle h, out int busType, out string vendor, out string product, out string serial)
+        {
+            busType = -1;
+            vendor = "";
+            product = "";
+            serial = "";
+            byte[] q = new byte[12];
+            byte[] outBuf = new byte[1024];
+            uint ret;
+            if (!DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, q, q.Length, outBuf, outBuf.Length, out ret, IntPtr.Zero) || ret < 32)
+                return;
+            uint vOff = BitConverter.ToUInt32(outBuf, 12);
+            uint pOff = BitConverter.ToUInt32(outBuf, 16);
+            uint sOff = BitConverter.ToUInt32(outBuf, 24);
+            busType = BitConverter.ToInt32(outBuf, 28);
+            int validLen = (int)Math.Min(ret, (uint)outBuf.Length);
+            vendor = ReadAsciiCStr(outBuf, validLen, vOff);
+            product = ReadAsciiCStr(outBuf, validLen, pOff);
+            serial = ReadAsciiCStr(outBuf, validLen, sOff);
+        }
+
+        private static int QueryBusType(SafeFileHandle h)
+        {
+            int bus;
+            string v, p, s;
+            QueryStorageDescriptor(h, out bus, out v, out p, out s);
+            return bus;
+        }
+
+        private static bool? QuerySeekPenalty(SafeFileHandle h)
+        {
+            byte[] q = new byte[12];
+            q[0] = 7; // StorageDeviceSeekPenaltyProperty
+            byte[] outBuf = new byte[32];
+            uint ret;
+            if (DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, q, q.Length, outBuf, outBuf.Length, out ret, IntPtr.Zero) && ret >= 9)
+                return outBuf[8] != 0;
+            return null;
+        }
+
+        private static bool IsVolumeOfflineHandle(SafeFileHandle hv)
+        {
+            uint ret;
+            return DeviceIoControlPtr(hv, IOCTL_VOLUME_IS_OFFLINE, IntPtr.Zero, 0, IntPtr.Zero, 0, out ret, IntPtr.Zero);
+        }
+
+        private static bool QueryDiskOfflineAttr(SafeFileHandle hd)
+        {
+            byte[] da = new byte[32];
+            uint ret;
+            if (DeviceIoControl(hd, IOCTL_DISK_GET_DISK_ATTRIBUTES, null, 0, da, da.Length, out ret, IntPtr.Zero) && ret >= 16)
             {
-                uint dn, parent;
-                if (CM_Locate_DevNodeW(out dn, pnpId, CM_LOCATE_DEVNODE_NORMAL) == 0 && CM_Get_Parent(out parent, dn, 0) == 0)
-                {
-                    StringBuilder buf = new StringBuilder(512);
-                    if (CM_Get_Device_IDW(parent, buf, buf.Capacity, 0) == 0)
-                        return buf.ToString().Trim();
-                }
+                ulong attrs = BitConverter.ToUInt64(da, 8);
+                return (attrs & 1UL) != 0;
             }
-            catch { }
+            return false;
+        }
+
+        private static long QueryDiskSize(SafeFileHandle hd)
+        {
+            byte[] geo = new byte[32];
+            uint ret;
+            if (DeviceIoControl(hd, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, null, 0, geo, geo.Length, out ret, IntPtr.Zero) && ret >= 32)
+                return BitConverter.ToInt64(geo, 24);
+            return 0L;
+        }
+
+        private static string QueryVolumeLabel(string letter)
+        {
+            if (string.IsNullOrEmpty(letter)) return "";
+            StringBuilder lbl = new StringBuilder(260);
+            StringBuilder fs = new StringBuilder(64);
+            if (GetVolumeInformationW(letter + @":\", lbl, (uint)lbl.Capacity, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, fs, (uint)fs.Capacity))
+                return lbl.ToString().Trim();
             return "";
         }
 
-        private static string MapPartitionStatus(object rawStatus)
+        private static string CleanModelName(string name)
         {
-            if (rawStatus == null) return "";
-            int st;
-            try { st = Convert.ToInt32(rawStatus); }
-            catch { return Convert.ToString(rawStatus) ?? ""; }
-            switch (st)
+            string s = (name ?? "").Trim();
+            string[] suffixes = new[] { " USB Device", " SCSI Disk Device", " Disk Drive" };
+            for (int i = 0; i < suffixes.Length; i++)
             {
-                case 1: return "Online";
-                case 5: return "Offline";
-                case 3: return "NoMedia";
-                case 4: return "Failed";
-                default: return st.ToString();
+                if (s.EndsWith(suffixes[i], StringComparison.OrdinalIgnoreCase))
+                    s = s.Substring(0, s.Length - suffixes[i].Length).Trim();
             }
+            return s;
         }
 
-        private static string MapPhysicalMediaType(object rawMedia)
+        private static string SetupDiPropStr(IntPtr hdev, ref SP_DEVINFO_DATA devinfo, uint prop)
         {
-            if (rawMedia == null) return "";
-            int mt;
-            try { mt = Convert.ToInt32(rawMedia); }
-            catch { return Convert.ToString(rawMedia) ?? ""; }
-            switch (mt)
+            byte[] buf = new byte[520];
+            uint req;
+            if (SetupDiGetDeviceRegistryPropertyW(hdev, ref devinfo, prop, IntPtr.Zero, buf, (uint)buf.Length, out req))
             {
-                case 3: return "HDD";
-                case 4: return "SSD";
-                case 5: return "SCM";
-                default: return "";
+                int byteLen = (int)Math.Min(req, (uint)buf.Length);
+                return Encoding.Unicode.GetString(buf, 0, byteLen).TrimEnd('\0').Trim();
             }
+            return "";
+        }
+
+        private sealed class RawVolInfo
+        {
+            public long Offset;
+            public string Letter;
+            public string Label;
+            public bool VolOffline;
+            public string GuidPath;
+            public int PartitionNumber;
+        }
+
+        private static Dictionary<int, List<RawVolInfo>> CollectVolumesByDisk()
+        {
+            Dictionary<int, List<RawVolInfo>> byDisk = new Dictionary<int, List<RawVolInfo>>();
+            StringBuilder vbuf = new StringBuilder(1024);
+            IntPtr vh = FindFirstVolumeW(vbuf, (uint)vbuf.Capacity);
+            if (vh == IntPtr.Zero || vh == new IntPtr(-1)) return byDisk;
+
+            string sysL = GetSystemDriveLetter();
+            char[] pbuf = new char[1024];
+
+            try
+            {
+                do
+                {
+                    string vguidSlash = vbuf.ToString();
+                    string vguid = vguidSlash.TrimEnd('\\');
+                    string letter = "";
+                    uint req;
+                    if (GetVolumePathNamesForVolumeNameW(vguidSlash, pbuf, (uint)pbuf.Length, out req) && req > 0)
+                    {
+                        string multi = new string(pbuf, 0, (int)Math.Min(req, (uint)pbuf.Length));
+                        string[] parts = multi.Split(new[] { '\0' }, StringSplitOptions.RemoveEmptyEntries);
+                        for (int i = 0; i < parts.Length; i++)
+                        {
+                            string pt = parts[i];
+                            if (pt.Length >= 2 && pt[1] == ':' && char.IsLetter(pt[0]))
+                            {
+                                letter = char.ToUpperInvariant(pt[0]).ToString();
+                                break;
+                            }
+                        }
+                    }
+
+                    if (letter == sysL) continue;
+
+                    using (SafeFileHandle hv = OpenHandle(vguid, 0u))
+                    {
+                        if (hv == null) continue;
+                        byte[] ext = new byte[64];
+                        uint ret;
+                        int dnum = -1;
+                        long startOff = 0;
+                        if (DeviceIoControl(hv, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, null, 0, ext, ext.Length, out ret, IntPtr.Zero) && ret >= 24)
+                        {
+                            uint cnt = BitConverter.ToUInt32(ext, 0);
+                            if (cnt >= 1)
+                            {
+                                dnum = BitConverter.ToInt32(ext, 8);
+                                startOff = BitConverter.ToInt64(ext, 16);
+                            }
+                        }
+                        if (dnum >= 0 && QueryBusType(hv) == BUS_TYPE_USB)
+                        {
+                            bool volOff = IsVolumeOfflineHandle(hv);
+                            string label = (!string.IsNullOrEmpty(letter) && !volOff) ? QueryVolumeLabel(letter) : "";
+                            List<RawVolInfo> plist;
+                            if (!byDisk.TryGetValue(dnum, out plist))
+                            {
+                                plist = new List<RawVolInfo>();
+                                byDisk[dnum] = plist;
+                            }
+                            plist.Add(new RawVolInfo
+                            {
+                                Offset = startOff,
+                                Letter = letter,
+                                Label = label,
+                                VolOffline = volOff,
+                                GuidPath = vguid,
+                            });
+                        }
+                    }
+                }
+                while (FindNextVolumeW(vh, vbuf, (uint)vbuf.Capacity));
+            }
+            finally
+            {
+                FindVolumeClose(vh);
+            }
+
+            foreach (KeyValuePair<int, List<RawVolInfo>> kv in byDisk)
+            {
+                kv.Value.Sort((a, b) => a.Offset.CompareTo(b.Offset));
+                for (int i = 0; i < kv.Value.Count; i++) kv.Value[i].PartitionNumber = i + 1;
+            }
+            return byDisk;
         }
 
         public static List<UsbDiskDto> EnumerateUsbDisks(AppConfig cfg)
         {
             List<UsbDiskDto> outList = new List<UsbDiskDto>();
+            HashSet<int> seenNums = new HashSet<int>();
+            Dictionary<int, List<RawVolInfo>> volsByDisk = CollectVolumesByDisk();
+            int detailCb = IntPtr.Size == 8 ? 8 : 6;
+
+            Guid diskGuid = GUID_DEVINTERFACE_DISK;
+            IntPtr hdev = SetupDiGetClassDevsW(ref diskGuid, null, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+            if (hdev == IntPtr.Zero || hdev == new IntPtr(-1)) return outList;
+
             try
             {
-                // Run Storage PhysicalDisk, Win32_DiskDrive (for PNP ID -> cfgmgr32 parent), and MSFT_Disk in fast native WMI queries
-                Dictionary<int, string> mediaByDisk = new Dictionary<int, string>();
-                Dictionary<int, string> pnpByDisk = new Dictionary<int, string>();
-
-                Task tMedia = Task.Factory.StartNew(() =>
+                uint idx = 0;
+                while (true)
                 {
+                    SP_DEVICE_INTERFACE_DATA ifd = new SP_DEVICE_INTERFACE_DATA { cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVICE_INTERFACE_DATA)) };
+                    if (!SetupDiEnumDeviceInterfaces(hdev, IntPtr.Zero, ref diskGuid, idx++, ref ifd)) break;
+
+                    uint req = 0;
+                    SP_DEVINFO_DATA dummyInfo = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA)) };
+                    SetupDiGetDeviceInterfaceDetailW(hdev, ref ifd, IntPtr.Zero, 0, out req, ref dummyInfo);
+                    if (req < 8) continue;
+
+                    IntPtr detailBuf = Marshal.AllocHGlobal((int)req);
+                    string devPath = "";
+                    SP_DEVINFO_DATA devinfo = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA)) };
                     try
                     {
-                        using (ManagementObjectSearcher pd = new ManagementObjectSearcher(
-                            @"root\Microsoft\Windows\Storage",
-                            "SELECT DeviceId, MediaType FROM MSFT_PhysicalDisk WHERE BusType = 7"))
-                        {
-                            foreach (ManagementObject o in pd.Get())
-                            {
-                                int devNum;
-                                if (int.TryParse(Convert.ToString(o["DeviceId"]), out devNum))
-                                    mediaByDisk[devNum] = MapPhysicalMediaType(o["MediaType"]);
-                            }
-                        }
+                        Marshal.WriteInt32(detailBuf, 0, detailCb);
+                        uint r2;
+                        if (!SetupDiGetDeviceInterfaceDetailW(hdev, ref ifd, detailBuf, req, out r2, ref devinfo)) continue;
+                        devPath = Marshal.PtrToStringUni(IntPtr.Add(detailBuf, 4)) ?? "";
                     }
-                    catch { }
-                });
-
-                Task tPnp = Task.Factory.StartNew(() =>
-                {
-                    try
+                    finally
                     {
-                        using (ManagementObjectSearcher wd = new ManagementObjectSearcher(
-                            @"root\CIMV2",
-                            "SELECT Index, PNPDeviceID FROM Win32_DiskDrive WHERE InterfaceType = 'USB'"))
-                        {
-                            foreach (ManagementObject o in wd.Get())
-                            {
-                                int idx = Convert.ToInt32(o["Index"]);
-                                string pnp = Convert.ToString(o["PNPDeviceID"]) ?? "";
-                                if (!string.IsNullOrEmpty(pnp)) pnpByDisk[idx] = pnp;
-                            }
-                        }
+                        Marshal.FreeHGlobal(detailBuf);
                     }
-                    catch { }
-                });
 
-                List<UsbDiskDto> rawDisks = new List<UsbDiskDto>();
-                using (ManagementObjectSearcher ds = new ManagementObjectSearcher(
-                    @"root\Microsoft\Windows\Storage",
-                    "SELECT Number, FriendlyName, SerialNumber, Size, BusType FROM MSFT_Disk WHERE BusType = 7"))
-                {
-                    foreach (ManagementObject d in ds.Get())
+                    if (string.IsNullOrEmpty(devPath)) continue;
+
+                    int dnum = -1;
+                    long sizeBytes = 0;
+                    bool diskOffline = false;
+                    bool? seekPenalty = null;
+                    string vendor, product, serial;
+
+                    using (SafeFileHandle hd = OpenHandle(devPath, 0u))
                     {
-                        int num = Convert.ToInt32(d["Number"]);
-                        long sizeBytes = 0;
-                        try { sizeBytes = Convert.ToInt64(d["Size"]); } catch { }
-                        string model = (Convert.ToString(d["FriendlyName"]) ?? "").Trim();
+                        if (hd == null) continue;
+                        int bus;
+                        QueryStorageDescriptor(hd, out bus, out vendor, out product, out serial);
+                        if (bus != BUS_TYPE_USB) continue;
+
+                        byte[] sdn = new byte[16];
+                        uint ret;
+                        if (!DeviceIoControl(hd, IOCTL_STORAGE_GET_DEVICE_NUMBER, null, 0, sdn, sdn.Length, out ret, IntPtr.Zero) || ret < 8)
+                            continue;
+                        dnum = BitConverter.ToInt32(sdn, 4);
+                        if (seenNums.Contains(dnum)) continue;
+
+                        sizeBytes = QueryDiskSize(hd);
+                        diskOffline = QueryDiskOfflineAttr(hd);
+                        seekPenalty = QuerySeekPenalty(hd);
+                    }
+
+                    string friendly = SetupDiPropStr(hdev, ref devinfo, SPDRP_FRIENDLYNAME);
+                    if (string.IsNullOrEmpty(friendly)) friendly = SetupDiPropStr(hdev, ref devinfo, SPDRP_DEVICEDESC);
+                    string model = CleanModelName(friendly);
+                    if (string.IsNullOrEmpty(model))
+                    {
+                        model = (vendor + " " + product).Trim();
                         if (string.IsNullOrEmpty(model)) model = "USB 存储设备";
-                        string serial = (Convert.ToString(d["SerialNumber"]) ?? "").Trim();
-
-                        rawDisks.Add(new UsbDiskDto
-                        {
-                            Number = num,
-                            Model = model,
-                            Serial = serial,
-                            SizeBytes = sizeBytes,
-                            SizeText = sizeBytes > 0 ? FormatUtil.Bytes(sizeBytes) : "未知",
-                        });
                     }
-                }
 
-                Task.WaitAll(tMedia, tPnp);
-                string sysLetter = GetSystemDriveLetter();
-
-                for (int i = 0; i < rawDisks.Count; i++)
-                {
-                    UsbDiskDto dto = rawDisks[i];
-                    string media;
-                    if (mediaByDisk.TryGetValue(dto.Number, out media)) dto.MediaType = media;
-
-                    string pnpId;
-                    if (pnpByDisk.TryGetValue(dto.Number, out pnpId))
+                    StringBuilder pnpBuf = new StringBuilder(512);
+                    string pnpId = CM_Get_Device_IDW(devinfo.DevInst, pnpBuf, pnpBuf.Capacity, 0) == 0 ? pnpBuf.ToString().Trim() : "";
+                    string parentId = "";
+                    uint parDn;
+                    if (CM_Get_Parent(out parDn, devinfo.DevInst, 0) == 0)
                     {
-                        dto.PnpId = pnpId;
-                        dto.ParentId = ResolveParentDeviceIdFast(pnpId);
+                        StringBuilder parBuf = new StringBuilder(512);
+                        if (CM_Get_Device_IDW(parDn, parBuf, parBuf.Capacity, 0) == 0)
+                            parentId = parBuf.ToString().Trim();
                     }
 
-                    string kind;
-                    bool hasMotor;
-                    ClassifyMedia(dto.Model, dto.MediaType, dto.SizeBytes, out kind, out hasMotor);
-                    dto.Kind = kind;
-                    dto.HasMotor = hasMotor;
-
+                    List<RawVolInfo> rawParts;
+                    volsByDisk.TryGetValue(dnum, out rawParts);
                     List<UsbPartitionDto> parts = new List<UsbPartitionDto>();
                     List<string> letters = new List<string>();
-                    using (ManagementObjectSearcher ps = new ManagementObjectSearcher(
-                        @"root\Microsoft\Windows\Storage",
-                        "SELECT PartitionNumber, DriveLetter, OperationalStatus, AccessPaths, IsSystem, IsBoot FROM MSFT_Partition WHERE DiskNumber = " + dto.Number))
+                    bool hasSys = false;
+
+                    if (rawParts != null)
                     {
-                        foreach (ManagementObject p in ps.Get())
+                        for (int j = 0; j < rawParts.Count; j++)
                         {
-                            string letter = "";
-                            object rawL = p["DriveLetter"];
-                            if (rawL != null)
-                            {
-                                string ls = Convert.ToString(rawL).Trim().ToUpperInvariant();
-                                if (ls.Length == 1 && ls[0] >= 'A' && ls[0] <= 'Z') letter = ls;
-                            }
-
-                            bool isSys = false;
-                            try { isSys = Convert.ToBoolean(p["IsSystem"]) || Convert.ToBoolean(p["IsBoot"]); } catch { }
-                            if (isSys || (!string.IsNullOrEmpty(letter) && letter == sysLetter)) continue;
-
-                            string stStr = MapPartitionStatus(p["OperationalStatus"]);
-                            string label = "";
-                            if (!string.IsNullOrEmpty(letter) && stStr == "Online")
-                            {
-                                try { label = (new DriveInfo(letter + @":\").VolumeLabel ?? "").Trim(); }
-                                catch { label = ""; }
-                            }
-
-                            List<string> guids = new List<string>();
-                            string[] paths = p["AccessPaths"] as string[];
-                            if (paths != null)
-                            {
-                                for (int k = 0; k < paths.Length; k++)
-                                {
-                                    string ap = paths[k] ?? "";
-                                    if (ap.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
-                                        guids.Add(ap.TrimEnd('\\'));
-                                }
-                            }
-
+                            RawVolInfo rp = rawParts[j];
+                            if (IsSystemLetter(rp.Letter)) { hasSys = true; continue; }
+                            bool isOff = rp.VolOffline || diskOffline;
                             parts.Add(new UsbPartitionDto
                             {
-                                PartitionNumber = Convert.ToInt32(p["PartitionNumber"]),
-                                Letter = letter,
-                                Label = label,
-                                Status = stStr,
-                                GuidPaths = guids,
+                                PartitionNumber = rp.PartitionNumber,
+                                Letter = rp.Letter,
+                                Label = rp.Label,
+                                Status = isOff ? "Offline" : "Online",
+                                GuidPaths = new List<string> { rp.GuidPath },
                             });
-                            if (!string.IsNullOrEmpty(letter) && !letters.Contains(letter)) letters.Add(letter);
+                            if (!string.IsNullOrEmpty(rp.Letter) && !letters.Contains(rp.Letter)) letters.Add(rp.Letter);
                         }
                     }
+                    if (hasSys && parts.Count == 0) continue;
 
+                    seenNums.Add(dnum);
                     letters.Sort(StringComparer.OrdinalIgnoreCase);
+
+                    string mediaHint = seekPenalty.HasValue ? (seekPenalty.Value ? "HDD" : "SSD") : "";
+                    string kind;
+                    bool hasMotor;
+                    ClassifyMedia(model, mediaHint, sizeBytes, out kind, out hasMotor);
+
                     bool anyOffline = false;
                     bool anyOnline = false;
                     string firstLabel = "";
                     for (int j = 0; j < parts.Count; j++)
                     {
-                        if (string.IsNullOrEmpty(firstLabel) && !string.IsNullOrEmpty(parts[j].Label))
-                            firstLabel = parts[j].Label;
+                        if (string.IsNullOrEmpty(firstLabel) && !string.IsNullOrEmpty(parts[j].Label)) firstLabel = parts[j].Label;
                         if (parts[j].Status == "Offline") anyOffline = true;
                         else if (parts[j].Status == "Online") anyOnline = true;
                     }
@@ -467,135 +681,130 @@ namespace YxPcButler
                     string dispLetters = dispParts.Count > 0 ? string.Join("、", dispParts.ToArray()) : "(无盘符)";
                     if (!string.IsNullOrEmpty(firstLabel)) dispLetters += " " + firstLabel;
 
-                    dto.Letters = letters;
-                    dto.DisplayLetters = dispLetters;
-                    dto.IsOffline = isAllOffline;
-                    dto.IsEncryptedBridge = dto.Model.IndexOf("EAGET", StringComparison.OrdinalIgnoreCase) >= 0;
-                    dto.Partitions = parts;
+                    string statusText;
+                    if (isAllOffline) statusText = "脱机保护中（已弹出停转）";
+                    else if (anyOnline) statusText = "在线使用中";
+                    else if (parts.Count == 0) statusText = "未分区 / 裸盘";
+                    else statusText = "就绪";
 
-                    if (isAllOffline) dto.StatusText = "脱机保护中（已弹出停转）";
-                    else if (anyOnline) dto.StatusText = "在线使用中";
-                    else if (parts.Count == 0) dto.StatusText = "未分区 / 裸盘";
-                    else dto.StatusText = "就绪";
-
-                    outList.Add(dto);
-                }
-
-                // Cache online USB storage parent InstanceIds so system-tray ejected disks remain recoverable without replugging
-                if (cfg != null && outList.Count > 0)
-                {
-                    bool changed = false;
-                    lock (cfg)
+                    outList.Add(new UsbDiskDto
                     {
-                        if (cfg.UsbParentCache == null) cfg.UsbParentCache = new List<UsbParentCacheItem>();
-                        Dictionary<string, UsbParentCacheItem> map = new Dictionary<string, UsbParentCacheItem>(StringComparer.OrdinalIgnoreCase);
-                        for (int i = 0; i < cfg.UsbParentCache.Count; i++)
-                        {
-                            UsbParentCacheItem ci = cfg.UsbParentCache[i];
-                            if (ci != null && !string.IsNullOrEmpty(ci.ParentId)) map[ci.ParentId] = ci;
-                        }
-                        for (int i = 0; i < outList.Count; i++)
-                        {
-                            UsbDiskDto it = outList[i];
-                            if (string.IsNullOrEmpty(it.ParentId) || !it.ParentId.StartsWith(@"USB\VID_", StringComparison.OrdinalIgnoreCase)) continue;
-                            UsbParentCacheItem existing;
-                            string joinedL = string.Join(",", it.Letters.ToArray());
-                            if (!map.TryGetValue(it.ParentId, out existing)
-                                || existing.Model != it.Model
-                                || existing.SizeBytes != it.SizeBytes
-                                || string.Join(",", (existing.Letters ?? new List<string>()).ToArray()) != joinedL)
-                            {
-                                map[it.ParentId] = new UsbParentCacheItem
-                                {
-                                    ParentId = it.ParentId,
-                                    Model = it.Model,
-                                    Letters = new List<string>(it.Letters),
-                                    SizeBytes = it.SizeBytes,
-                                };
-                                changed = true;
-                            }
-                        }
-                        if (changed)
-                        {
-                            List<UsbParentCacheItem> next = new List<UsbParentCacheItem>(map.Values);
-                            if (next.Count > 30) next.RemoveRange(30, next.Count - 30);
-                            cfg.UsbParentCache = next;
-                            ConfigStore.Save(cfg);
-                        }
-                    }
+                        Number = dnum,
+                        Model = model,
+                        Serial = serial,
+                        SizeBytes = sizeBytes,
+                        SizeText = sizeBytes > 0 ? FormatUtil.Bytes(sizeBytes) : "未知",
+                        MediaType = mediaHint,
+                        Kind = kind,
+                        HasMotor = hasMotor,
+                        Letters = letters,
+                        DisplayLetters = dispLetters,
+                        StatusText = statusText,
+                        IsOffline = isAllOffline,
+                        IsEncryptedBridge = model.IndexOf("EAGET", StringComparison.OrdinalIgnoreCase) >= 0,
+                        PnpId = pnpId,
+                        ParentId = parentId,
+                        IsEjectedParent = false,
+                        Partitions = parts,
+                    });
                 }
             }
             catch (Exception ex)
             {
                 ConfigStore.LogError("UsbDiskManager.Enumerate", ex);
             }
+            finally
+            {
+                SetupDiDestroyDeviceInfoList(hdev);
+            }
+
+            outList.Sort((a, b) => a.Number.CompareTo(b.Number));
+
+            if (cfg != null && outList.Count > 0)
+            {
+                bool changed = false;
+                lock (cfg)
+                {
+                    if (cfg.UsbParentCache == null) cfg.UsbParentCache = new List<UsbParentCacheItem>();
+                    Dictionary<string, UsbParentCacheItem> map = new Dictionary<string, UsbParentCacheItem>(StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < cfg.UsbParentCache.Count; i++)
+                    {
+                        UsbParentCacheItem ci = cfg.UsbParentCache[i];
+                        if (ci != null && !string.IsNullOrEmpty(ci.ParentId)) map[ci.ParentId] = ci;
+                    }
+                    for (int i = 0; i < outList.Count; i++)
+                    {
+                        UsbDiskDto it = outList[i];
+                        if (string.IsNullOrEmpty(it.ParentId) || !it.ParentId.StartsWith(@"USB\VID_", StringComparison.OrdinalIgnoreCase)) continue;
+                        UsbParentCacheItem existing;
+                        string joinedL = string.Join(",", it.Letters.ToArray());
+                        if (!map.TryGetValue(it.ParentId, out existing)
+                            || existing.Model != it.Model
+                            || existing.SizeBytes != it.SizeBytes
+                            || string.Join(",", (existing.Letters ?? new List<string>()).ToArray()) != joinedL)
+                        {
+                            map[it.ParentId] = new UsbParentCacheItem
+                            {
+                                ParentId = it.ParentId,
+                                Model = it.Model,
+                                Letters = new List<string>(it.Letters),
+                                SizeBytes = it.SizeBytes,
+                            };
+                            changed = true;
+                        }
+                    }
+                    if (changed)
+                    {
+                        List<UsbParentCacheItem> next = new List<UsbParentCacheItem>(map.Values);
+                        if (next.Count > 30) next.RemoveRange(30, next.Count - 30);
+                        cfg.UsbParentCache = next;
+                        ConfigStore.Save(cfg);
+                    }
+                }
+            }
+
+            if (cfg != null) ReconcileHiddenDrives(cfg, outList);
+
             return outList;
         }
 
-        private sealed class RawEjectedNode
+        public static void ReconcileHiddenDrives(AppConfig cfg, List<UsbDiskDto> knownDisks = null)
         {
-            public string ParentId;
-            public string FriendlyName;
-            public uint Problem;
-        }
+            if (cfg == null) return;
+            int ourMask;
+            lock (cfg) { ourMask = cfg.UsbNoDrivesOurMask; }
+            if (ourMask == 0) return;
 
-        private static List<RawEjectedNode> QueryEjectedUsbNodesRaw(AppConfig cfg)
-        {
-            Dictionary<string, RawEjectedNode> found = new Dictionary<string, RawEjectedNode>(StringComparer.OrdinalIgnoreCase);
-
-            // Fast (< 1ms) cfgmgr32 check over known cached storage bridges first
-            if (cfg != null)
+            List<UsbDiskDto> disks = knownDisks ?? EnumerateUsbDisks(null);
+            HashSet<string> offlineUsbLetters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < disks.Count; i++)
             {
-                List<UsbParentCacheItem> cacheCopy;
-                lock (cfg) { cacheCopy = cfg.UsbParentCache != null ? new List<UsbParentCacheItem>(cfg.UsbParentCache) : new List<UsbParentCacheItem>(); }
-                for (int i = 0; i < cacheCopy.Count; i++)
+                UsbDiskDto d = disks[i];
+                if (d == null || d.Partitions == null) continue;
+                for (int j = 0; j < d.Partitions.Count; j++)
                 {
-                    string pid = cacheCopy[i].ParentId;
-                    if (string.IsNullOrEmpty(pid)) continue;
-                    uint dn;
-                    if (CM_Locate_DevNodeW(out dn, pid, CM_LOCATE_DEVNODE_PHANTOM) == 0)
+                    UsbPartitionDto p = d.Partitions[j];
+                    if (p != null && !string.IsNullOrEmpty(p.Letter)
+                        && string.Equals(p.Status, "Offline", StringComparison.OrdinalIgnoreCase))
                     {
-                        uint st, prob;
-                        if (CM_Get_DevNode_Status(out st, out prob, dn, 0) == 0
-                            && (prob == CM_PROB_HELD_FOR_EJECT || prob == CM_PROB_DISABLED || prob == CM_PROB_NEED_RESTART))
-                        {
-                            found[pid] = new RawEjectedNode { ParentId = pid, FriendlyName = cacheCopy[i].Model, Problem = prob };
-                        }
+                        offlineUsbLetters.Add(p.Letter.ToUpperInvariant());
                     }
                 }
             }
 
-            // Also scan Win32_PnPEntity for any uncached Mass Storage device in error state
-            try
+            List<string> stale = new List<string>();
+            for (int bit = 0; bit < 26; bit++)
             {
-                using (ManagementObjectSearcher pn = new ManagementObjectSearcher(
-                    @"root\CIMV2",
-                    "SELECT DeviceID, Name, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE PNPClass = 'USB' AND ConfigManagerErrorCode <> 0"))
-                {
-                    foreach (ManagementObject o in pn.Get())
-                    {
-                        string pid = (Convert.ToString(o["DeviceID"]) ?? "").Trim();
-                        if (string.IsNullOrEmpty(pid) || !pid.StartsWith(@"USB\VID_", StringComparison.OrdinalIgnoreCase)) continue;
-                        uint prob = 0;
-                        try { prob = Convert.ToUInt32(o["ConfigManagerErrorCode"]); } catch { }
-                        if (prob != CM_PROB_HELD_FOR_EJECT && prob != CM_PROB_DISABLED && prob != CM_PROB_NEED_RESTART) continue;
-
-                        string name = (Convert.ToString(o["Name"]) ?? "").Trim();
-                        if (!found.ContainsKey(pid) && name.IndexOf("Mass Storage", StringComparison.OrdinalIgnoreCase) >= 0)
-                            found[pid] = new RawEjectedNode { ParentId = pid, FriendlyName = name, Problem = prob };
-                    }
-                }
+                if ((ourMask & (1 << bit)) == 0) continue;
+                string l = ((char)('A' + bit)).ToString();
+                if (!offlineUsbLetters.Contains(l)) stale.Add(l);
             }
-            catch { }
-
-            return new List<RawEjectedNode>(found.Values);
+            if (stale.Count > 0) SetDriveLettersHidden(cfg, stale, false);
         }
 
-        private static List<UsbDiskDto> BuildEjectedParentDtos(AppConfig cfg, List<RawEjectedNode> rawNodes, HashSet<string> activeParents)
+        public static List<UsbDiskDto> EnumerateEjectedUsbParents(AppConfig cfg, HashSet<string> activeParents)
         {
             List<UsbDiskDto> outList = new List<UsbDiskDto>();
-            if (rawNodes == null || rawNodes.Count == 0) return outList;
-
             Dictionary<string, UsbParentCacheItem> cacheMap = new Dictionary<string, UsbParentCacheItem>(StringComparer.OrdinalIgnoreCase);
             if (cfg != null)
             {
@@ -612,75 +821,98 @@ namespace YxPcButler
                 }
             }
 
-            for (int i = 0; i < rawNodes.Count; i++)
+            Guid usbGuid = GUID_DEVCLASS_USB;
+            IntPtr hdev = SetupDiGetClassDevsW(ref usbGuid, null, IntPtr.Zero, DIGCF_PRESENT);
+            if (hdev == IntPtr.Zero || hdev == new IntPtr(-1)) return outList;
+
+            try
             {
-                RawEjectedNode n = rawNodes[i];
-                if (activeParents != null && activeParents.Contains(n.ParentId)) continue;
-
-                UsbParentCacheItem cached;
-                cacheMap.TryGetValue(n.ParentId, out cached);
-                List<string> letters = cached != null && cached.Letters != null ? new List<string>(cached.Letters) : new List<string>();
-                string model = cached != null && !string.IsNullOrEmpty(cached.Model) ? cached.Model : n.FriendlyName;
-                if (string.IsNullOrEmpty(model)) model = "USB 存储设备";
-                long sizeBytes = cached != null ? cached.SizeBytes : 0L;
-                string stTxt = n.Problem == CM_PROB_HELD_FOR_EJECT
-                    ? "被系统弹出锁定（可免拔线重置恢复）"
-                    : (n.Problem == CM_PROB_DISABLED ? "已被禁用（可点击重置恢复）" : "设备待重置");
-
-                List<string> dispParts = new List<string>();
-                for (int j = 0; j < letters.Count; j++) dispParts.Add(letters[j] + ":");
-                string dispLetters = dispParts.Count > 0 ? string.Join("、", dispParts.ToArray()) : "(已系统弹出)";
-
-                outList.Add(new UsbDiskDto
+                uint idx = 0;
+                while (true)
                 {
-                    Number = -1,
-                    Model = model,
-                    SizeBytes = sizeBytes,
-                    SizeText = sizeBytes > 0 ? FormatUtil.Bytes(sizeBytes) : "待重联",
-                    Kind = "USB 存储设备（系统弹出/禁用状态）",
-                    HasMotor = true,
-                    Letters = letters,
-                    DisplayLetters = dispLetters,
-                    StatusText = stTxt,
-                    IsOffline = true,
-                    IsEncryptedBridge = model.IndexOf("EAGET", StringComparison.OrdinalIgnoreCase) >= 0,
-                    ParentId = n.ParentId,
-                    IsEjectedParent = true,
-                });
+                    SP_DEVINFO_DATA devinfo = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA)) };
+                    if (!SetupDiEnumDeviceInfo(hdev, idx++, ref devinfo)) break;
+
+                    StringBuilder idBuf = new StringBuilder(512);
+                    if (CM_Get_Device_IDW(devinfo.DevInst, idBuf, idBuf.Capacity, 0) != 0) continue;
+                    string pid = idBuf.ToString().Trim();
+                    if (!pid.StartsWith(@"USB\VID_", StringComparison.OrdinalIgnoreCase)
+                        || (activeParents != null && activeParents.Contains(pid)))
+                        continue;
+
+                    uint st, prob;
+                    if (CM_Get_DevNode_Status(out st, out prob, devinfo.DevInst, 0) != 0) continue;
+                    if ((st & DN_HAS_PROBLEM) == 0) continue;
+                    if (prob != CM_PROB_HELD_FOR_EJECT && prob != CM_PROB_DISABLED && prob != CM_PROB_NEED_RESTART) continue;
+
+                    string friendly = SetupDiPropStr(hdev, ref devinfo, SPDRP_FRIENDLYNAME);
+                    if (string.IsNullOrEmpty(friendly)) friendly = SetupDiPropStr(hdev, ref devinfo, SPDRP_DEVICEDESC);
+                    if (friendly.IndexOf("Mass Storage", StringComparison.OrdinalIgnoreCase) < 0 && !cacheMap.ContainsKey(pid))
+                        continue;
+
+                    UsbParentCacheItem cached;
+                    cacheMap.TryGetValue(pid, out cached);
+                    List<string> letters = cached != null && cached.Letters != null ? new List<string>(cached.Letters) : new List<string>();
+                    string model = cached != null && !string.IsNullOrEmpty(cached.Model) ? cached.Model : friendly;
+                    if (string.IsNullOrEmpty(model)) model = "USB 存储设备";
+                    long sizeBytes = cached != null ? cached.SizeBytes : 0L;
+                    string stTxt = prob == CM_PROB_HELD_FOR_EJECT
+                        ? "被系统弹出锁定（可免拔线重置恢复）"
+                        : (prob == CM_PROB_DISABLED ? "已被禁用（可点击重置恢复）" : "设备待重置");
+
+                    List<string> dispParts = new List<string>();
+                    for (int j = 0; j < letters.Count; j++) dispParts.Add(letters[j] + ":");
+                    string dispLetters = dispParts.Count > 0 ? string.Join("、", dispParts.ToArray()) : "(已系统弹出)";
+
+                    outList.Add(new UsbDiskDto
+                    {
+                        Number = -1,
+                        Model = model,
+                        SizeBytes = sizeBytes,
+                        SizeText = sizeBytes > 0 ? FormatUtil.Bytes(sizeBytes) : "待重联",
+                        Kind = "USB 存储设备（系统弹出/禁用状态）",
+                        HasMotor = true,
+                        Letters = letters,
+                        DisplayLetters = dispLetters,
+                        StatusText = stTxt,
+                        IsOffline = true,
+                        IsEncryptedBridge = model.IndexOf("EAGET", StringComparison.OrdinalIgnoreCase) >= 0,
+                        ParentId = pid,
+                        IsEjectedParent = true,
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                ConfigStore.LogError("UsbDiskManager.EnumerateEjected", ex);
+            }
+            finally
+            {
+                SetupDiDestroyDeviceInfoList(hdev);
             }
             return outList;
         }
 
-        public static List<UsbDiskDto> EnumerateAllUsbEntries(AppConfig cfg)
+        public static List<UsbDiskDto> EnumerateAllUsbEntries(AppConfig cfg, out double elapsedMs)
         {
-            Task<List<RawEjectedNode>> tEjected = Task.Factory.StartNew(() => QueryEjectedUsbNodesRaw(cfg));
+            Stopwatch sw = Stopwatch.StartNew();
             List<UsbDiskDto> active = EnumerateUsbDisks(cfg);
             HashSet<string> activeParents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < active.Count; i++)
             {
                 if (!string.IsNullOrEmpty(active[i].ParentId)) activeParents.Add(active[i].ParentId);
             }
-            List<UsbDiskDto> ejected = BuildEjectedParentDtos(cfg, tEjected.Result, activeParents);
+            List<UsbDiskDto> ejected = EnumerateEjectedUsbParents(cfg, activeParents);
             if (ejected.Count > 0) active.AddRange(ejected);
+            sw.Stop();
+            elapsedMs = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
             return active;
         }
 
-        private static SafeFileHandle OpenRw(string path)
+        public static List<UsbDiskDto> EnumerateAllUsbEntries(AppConfig cfg)
         {
-            SafeFileHandle h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
-            if (h != null && !h.IsInvalid) return h;
-            if (h != null) h.Dispose();
-            return null;
-        }
-
-        private static int QueryBusType(SafeFileHandle h)
-        {
-            byte[] q = new byte[12];
-            byte[] outBuf = new byte[1024];
-            uint ret;
-            bool ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, q, q.Length, outBuf, outBuf.Length, out ret, IntPtr.Zero);
-            if (!ok || ret < 32) return -1;
-            return BitConverter.ToInt32(outBuf, 28);
+            double dummy;
+            return EnumerateAllUsbEntries(cfg, out dummy);
         }
 
         private static bool SendAtaStandbyImmediate(SafeFileHandle h)
@@ -698,7 +930,7 @@ namespace YxPcButler
                     SenseInfoLength = 32,
                     DataIn = 2,
                     DataTransferLength = 0,
-                    TimeOutValue = 8,
+                    TimeOutValue = 6,
                     DataBuffer = IntPtr.Add(buf, sptdSize + 32),
                     SenseInfoOffset = (uint)sptdSize,
                     Cdb = (byte[])ATA_STANDBY_IMMEDIATE_CDB.Clone(),
@@ -742,28 +974,28 @@ namespace YxPcButler
             }
         }
 
-        private static List<string> QueryDiskPartitionStatuses(int diskNumber)
+        private static List<string> QueryDiskOfflineNative(UsbDiskDto disk, List<KeyValuePair<string, string>> openers)
         {
-            List<string> vals = new List<string>();
-            if (diskNumber < 0) return vals;
-            try
+            List<string> statuses = new List<string>();
+            if (openers != null && openers.Count > 0)
             {
-                using (ManagementObjectSearcher ps = new ManagementObjectSearcher(
-                    @"root\Microsoft\Windows\Storage",
-                    "SELECT OperationalStatus, IsSystem, IsBoot FROM MSFT_Partition WHERE DiskNumber = " + diskNumber))
+                for (int i = 0; i < openers.Count; i++)
                 {
-                    foreach (ManagementObject p in ps.Get())
+                    using (SafeFileHandle hv = OpenHandle(openers[i].Key, 0u))
                     {
-                        bool isSys = false;
-                        try { isSys = Convert.ToBoolean(p["IsSystem"]) || Convert.ToBoolean(p["IsBoot"]); } catch { }
-                        if (isSys) continue;
-                        string st = MapPartitionStatus(p["OperationalStatus"]);
-                        if (!string.IsNullOrEmpty(st)) vals.Add(st);
+                        if (hv != null) statuses.Add(IsVolumeOfflineHandle(hv) ? "Offline" : "Online");
                     }
                 }
+                if (statuses.Count > 0) return statuses;
             }
-            catch { }
-            return vals;
+            if (disk != null && disk.Number >= 0)
+            {
+                using (SafeFileHandle hd = OpenHandle(@"\\.\PhysicalDrive" + disk.Number, 0u))
+                {
+                    if (hd != null) statuses.Add(QueryDiskOfflineAttr(hd) ? "Offline" : "Online");
+                }
+            }
+            return statuses;
         }
 
         private static List<KeyValuePair<string, string>> CollectVolumeOpeners(UsbDiskDto disk)
@@ -868,6 +1100,8 @@ namespace YxPcButler
                     finally { Marshal.FreeHGlobal(p); }
                 }
                 SHChangeNotify(0x08000000, 0x0000u, IntPtr.Zero, IntPtr.Zero);
+                UIntPtr dummyRes;
+                SendMessageTimeoutW(new IntPtr(0xFFFF), 0x001Au, UIntPtr.Zero, "Policy", 2u, 400u, out dummyRes);
                 return true;
             }
             catch
@@ -886,7 +1120,7 @@ namespace YxPcButler
             public int BusyErr;
         }
 
-        private static VolumeEjectOutcome EjectOneVolume(string path)
+        private static VolumeEjectOutcome EjectOneVolume(string path, bool sendMotorStop)
         {
             VolumeEjectOutcome info = new VolumeEjectOutcome { Path = path };
             using (SafeFileHandle h = OpenRw(path))
@@ -904,50 +1138,109 @@ namespace YxPcButler
 
                 FlushFileBuffers(h);
 
+                int[] lockDelays = new[] { 40, 60, 100, 150, 200 };
                 int dummyErr;
-                for (int retry = 0; retry < 8; retry++)
+                for (int i = 0; i < lockDelays.Length; i++)
                 {
-                    if (Fsctl(h, FSCTL_LOCK_VOLUME, out dummyErr))
-                    {
-                        info.LockOk = true;
-                        break;
-                    }
-                    Thread.Sleep(120);
+                    if (Fsctl(h, FSCTL_LOCK_VOLUME, out dummyErr)) { info.LockOk = true; break; }
+                    Thread.Sleep(lockDelays[i]);
                 }
 
-                for (int retry = 0; retry < 3; retry++)
+                int[] disDelays = new[] { 50, 100, 150 };
+                for (int i = 0; i < disDelays.Length; i++)
                 {
                     int err;
-                    if (Fsctl(h, FSCTL_DISMOUNT_VOLUME, out err))
-                    {
-                        info.DismountOk = true;
-                        break;
-                    }
+                    if (Fsctl(h, FSCTL_DISMOUNT_VOLUME, out err)) { info.DismountOk = true; break; }
                     info.BusyErr = err;
-                    Thread.Sleep(120);
+                    Thread.Sleep(disDelays[i]);
                 }
 
+                int[] offDelays = new[] { 50, 100, 150, 200 };
                 uint ret;
-                for (int retry = 0; retry < 4; retry++)
+                for (int i = 0; i < offDelays.Length; i++)
                 {
                     if (DeviceIoControlPtr(h, IOCTL_VOLUME_OFFLINE, IntPtr.Zero, 0, IntPtr.Zero, 0, out ret, IntPtr.Zero))
                     {
                         info.OfflineOk = true;
                         break;
                     }
-                    Thread.Sleep(120);
+                    Thread.Sleep(offDelays[i]);
                 }
 
-                bool st1 = SendAtaStandbyImmediate(h);
-                Thread.Sleep(350);
-                bool st2 = SendAtaStandbyImmediate(h);
-                info.StandbyOk = st1 || st2;
+                if (sendMotorStop)
+                {
+                    bool st = SendAtaStandbyImmediate(h);
+                    if (!st)
+                    {
+                        Thread.Sleep(150);
+                        st = SendAtaStandbyImmediate(h);
+                    }
+                    info.StandbyOk = st;
+                }
             }
             return info;
         }
 
+        private static string ParseDriveLetter(string selector)
+        {
+            if (string.IsNullOrEmpty(selector)) return "";
+            string s = selector.Trim();
+            Match m = Regex.Match(s, @"([A-Za-z]):");
+            if (m.Success) return m.Groups[1].Value.ToUpperInvariant();
+            if (s.Length == 1 && char.IsLetter(s[0])) return s.ToUpperInvariant();
+            return "";
+        }
+
+        private static UsbDiskDto FindDiskBySelector(List<UsbDiskDto> disks, string selector)
+        {
+            if (disks == null || string.IsNullOrEmpty(selector)) return null;
+            string letter = ParseDriveLetter(selector);
+            if (!string.IsNullOrEmpty(letter))
+            {
+                for (int i = 0; i < disks.Count; i++)
+                {
+                    if (disks[i].Letters != null && disks[i].Letters.Exists(l => string.Equals(l, letter, StringComparison.OrdinalIgnoreCase)))
+                        return disks[i];
+                }
+            }
+            string trimmed = selector.Trim().TrimStart('#');
+            int num;
+            if (int.TryParse(trimmed, out num))
+            {
+                for (int i = 0; i < disks.Count; i++)
+                {
+                    if (disks[i].Number == num) return disks[i];
+                }
+            }
+            return null;
+        }
+
+        public static UsbOpResultDto EjectBySelector(AppConfig cfg, string selector, bool hideDriveIcons)
+        {
+            List<UsbDiskDto> disks = EnumerateUsbDisks(cfg);
+            UsbDiskDto d = FindDiskBySelector(disks, selector);
+            if (d == null)
+            {
+                return new UsbOpResultDto
+                {
+                    Ok = false,
+                    Message = "没有找到对应的 USB 移动磁盘（仅支持 USB 总线外接盘，内置与系统盘已拒绝操作）。",
+                };
+            }
+            return EjectAndSpinDown(cfg, d.Number, hideDriveIcons);
+        }
+
+        public static UsbOpResultDto RestoreBySelector(AppConfig cfg, string selector)
+        {
+            List<UsbDiskDto> disks = EnumerateUsbDisks(cfg);
+            UsbDiskDto d = FindDiskBySelector(disks, selector);
+            if (d != null) return RestoreAndMount(cfg, d.Number, d.ParentId, false);
+            return AdminResetRestore(cfg, "", new List<string> { ParseDriveLetter(selector) }, selector);
+        }
+
         public static UsbOpResultDto EjectAndSpinDown(AppConfig cfg, int diskNumber, bool hideDriveIcons)
         {
+            Stopwatch sw = Stopwatch.StartNew();
             UsbOpResultDto res = new UsbOpResultDto();
             List<UsbDiskDto> disks = EnumerateUsbDisks(cfg);
             UsbDiskDto disk = null;
@@ -971,10 +1264,24 @@ namespace YxPcButler
 
             if (openers.Count > 0)
             {
+                int lastIdx = openers.Count - 1;
                 for (int i = 0; i < openers.Count; i++)
+                    results.Add(EjectOneVolume(openers[i].Key, i == lastIdx));
+
+                bool anySb = false;
+                for (int i = 0; i < results.Count; i++) if (results[i].StandbyOk) anySb = true;
+                if (!anySb && disk.Number >= 0)
                 {
-                    VolumeEjectOutcome r = EjectOneVolume(openers[i].Key);
-                    results.Add(r);
+                    using (SafeFileHandle hr = OpenRw(@"\\.\PhysicalDrive" + disk.Number))
+                    {
+                        if (hr != null && QueryBusType(hr) == BUS_TYPE_USB && SendAtaStandbyImmediate(hr))
+                            results[results.Count - 1].StandbyOk = true;
+                    }
+                }
+
+                for (int i = 0; i < results.Count; i++)
+                {
+                    VolumeEjectOutcome r = results[i];
                     res.Logs.Add(string.Format(
                         "{0} 锁卷={1} 卸载NTFS={2} OFFLINE={3} STANDBY={4}{5}",
                         r.Path,
@@ -1017,19 +1324,18 @@ namespace YxPcButler
             if (hideDriveIcons && disk.Letters.Count > 0)
                 SetDriveLettersHidden(cfg, disk.Letters, true);
 
-            // Fast polling instead of fixed 1800ms sleep + slow PowerShell
             bool anyOnline = false;
             bool partCountGt0 = disk.Partitions.Count > 0;
-            for (int poll = 0; poll < 7; poll++)
+            for (int poll = 0; poll < 10; poll++)
             {
-                Thread.Sleep(200);
-                List<string> statuses = QueryDiskPartitionStatuses(disk.Number);
+                List<string> statuses = QueryDiskOfflineNative(disk, openers);
                 anyOnline = false;
                 for (int i = 0; i < statuses.Count; i++)
                 {
                     if (statuses[i] == "Online") { anyOnline = true; break; }
                 }
                 if (!partCountGt0 || !anyOnline) break;
+                Thread.Sleep(50);
             }
 
             bool offOkAny = false;
@@ -1060,14 +1366,15 @@ namespace YxPcButler
                 bool pass2Ok = false;
                 for (int i = 0; i < openers.Count; i++)
                 {
-                    VolumeEjectOutcome r2 = EjectOneVolume(openers[i].Key);
+                    VolumeEjectOutcome r2 = EjectOneVolume(openers[i].Key, false);
                     if (r2.OfflineOk) pass2Ok = true;
-                    if (r2.StandbyOk) standbyOkCount++;
                 }
                 offlineVerified = pass2Ok;
                 unplugSafe = false;
             }
 
+            sw.Stop();
+            res.CostMs = (int)sw.ElapsedMilliseconds;
             res.LockSent = lockCount > 0;
             res.StandbySent = standbyOkCount > 0;
             res.OfflineVerified = offlineVerified;
@@ -1078,14 +1385,15 @@ namespace YxPcButler
             if (unplugSafe)
             {
                 if (res.StandbySent && disk.HasMotor)
-                    res.Message = string.Format("已干净弹出并停转！{0} NTFS 事务日志已关闭、分区脱机、马达停转；现在可直接拔线收纳，或下次点「恢复挂载」免拔线使用。", disk.Model);
+                    res.Message = string.Format("已干净弹出并停转！（耗时 {0}ms）{1} NTFS 日志已关闭、分区脱机、马达停转；现可直接拔线收纳，或下次点「恢复挂载」免拔线使用。", res.CostMs, disk.Model);
                 else
-                    res.Message = string.Format("已干净弹出卸载！{0}（{1}）已完成 NTFS 卸载与脱机保护，可直接拔线或下次点「恢复挂载」。", disk.Model, disk.Kind);
+                    res.Message = string.Format("已干净弹出卸载！（耗时 {0}ms）{1}（{2}）已完成 NTFS 卸载与脱机保护，可直接拔线或下次点「恢复挂载」。", res.CostMs, disk.Model, disk.Kind);
             }
             else if (offlineVerified)
             {
                 res.Message = string.Format(
-                    "已完成脱机与停转，但 NTFS 卷卸载未完全成功（{0}）。请先关闭停留在 {1} 盘的文件夹窗口或播放器后重新点一次「弹出并停转」，确认干净后再拔线。",
+                    "已完成脱机与停转（耗时 {0}ms），但 NTFS 卷卸载未完全成功（{1}）。请关闭停留在 {2} 盘的窗口或应用后重新点一次「弹出并停转」。",
+                    res.CostMs,
                     busyMsgs.Count > 0 ? string.Join("；", busyMsgs.ToArray()) : "系统句柄暂忙",
                     letterDesc);
             }
@@ -1098,6 +1406,7 @@ namespace YxPcButler
 
         private static UsbOpResultDto OnlineVolumes(AppConfig cfg, UsbDiskDto disk)
         {
+            Stopwatch sw = Stopwatch.StartNew();
             UsbOpResultDto res = new UsbOpResultDto();
             res.Logs.Add(string.Format("恢复目标：Disk {0} ({1})", disk.Number, disk.Model));
             List<KeyValuePair<string, string>> openers = CollectVolumeOpeners(disk);
@@ -1112,14 +1421,15 @@ namespace YxPcButler
                     if (QueryBusType(h) != BUS_TYPE_USB) continue;
                     bool ok = false;
                     uint ret;
-                    for (int retry = 0; retry < 4; retry++)
+                    int[] delays = new[] { 80, 150, 200 };
+                    for (int retry = 0; retry < delays.Length; retry++)
                     {
                         if (DeviceIoControlPtr(h, IOCTL_VOLUME_ONLINE, IntPtr.Zero, 0, IntPtr.Zero, 0, out ret, IntPtr.Zero))
                         {
                             ok = true;
                             break;
                         }
-                        Thread.Sleep(150);
+                        Thread.Sleep(delays[retry]);
                     }
                     if (ok) onOkCount++;
                     res.Logs.Add(string.Format("{0} ONLINE={1}", path, ok ? "成功" : "失败"));
@@ -1130,14 +1440,27 @@ namespace YxPcButler
 
             bool anyOnline = false;
             bool hasAccess = false;
-            bool remountedOnce = false;
+            bool mountTried = false;
 
-            for (int poll = 0; poll < 8; poll++)
+            for (int step = 0; step < 25; step++)
             {
-                Thread.Sleep(200);
-                if (!remountedOnce && poll >= 2)
+                hasAccess = false;
+                for (int i = 0; i < disk.Letters.Count; i++)
                 {
-                    remountedOnce = true;
+                    if (Directory.Exists(disk.Letters[i] + @":\")) { hasAccess = true; break; }
+                }
+                List<string> statuses = QueryDiskOfflineNative(disk, openers);
+                anyOnline = false;
+                for (int i = 0; i < statuses.Count; i++)
+                {
+                    if (statuses[i] == "Online") { anyOnline = true; break; }
+                }
+
+                if (hasAccess || (anyOnline && disk.Letters.Count == 0)) break;
+
+                if (step == 4 && !mountTried)
+                {
+                    mountTried = true;
                     for (int i = 0; i < disk.Letters.Count; i++)
                     {
                         string l = disk.Letters[i];
@@ -1156,21 +1479,7 @@ namespace YxPcButler
                         }
                     }
                 }
-
-                List<string> statuses = QueryDiskPartitionStatuses(disk.Number);
-                anyOnline = false;
-                for (int i = 0; i < statuses.Count; i++)
-                {
-                    if (statuses[i] == "Online") { anyOnline = true; break; }
-                }
-                hasAccess = false;
-                for (int i = 0; i < disk.Letters.Count; i++)
-                {
-                    if (Directory.Exists(disk.Letters[i] + @":\")) { hasAccess = true; break; }
-                }
-
-                if ((disk.Letters.Count == 0 && (anyOnline || onOkCount > 0)) || (anyOnline && hasAccess))
-                    break;
+                Thread.Sleep(60);
             }
 
             for (int i = 0; i < disk.Letters.Count; i++)
@@ -1180,9 +1489,11 @@ namespace YxPcButler
                 finally { Marshal.FreeHGlobal(p); }
             }
 
+            sw.Stop();
+            res.CostMs = (int)sw.ElapsedMilliseconds;
             res.Ok = anyOnline || hasAccess || (onOkCount > 0 && disk.Letters.Count == 0);
             res.Message = res.Ok
-                ? string.Format("恢复并挂载成功！{0}（{1}）已重新上线，可直接打开使用。", disk.Model, disk.DisplayLetters)
+                ? string.Format("恢复并挂载成功！（耗时 {0}ms）{1}（{2}）已重新上线，可直接打开使用。", res.CostMs, disk.Model, disk.DisplayLetters)
                 : string.Format("尚未确认卷上线：{0}", disk.Model);
             return res;
         }
@@ -1215,9 +1526,61 @@ namespace YxPcButler
             }
         }
 
+        private static bool VerifyUsbStorageParent(AppConfig cfg, string parentId, out List<string> cachedLetters)
+        {
+            cachedLetters = null;
+            if (string.IsNullOrEmpty(parentId) || !parentId.StartsWith(@"USB\VID_", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (cfg != null)
+            {
+                lock (cfg)
+                {
+                    if (cfg.UsbParentCache != null)
+                    {
+                        for (int i = 0; i < cfg.UsbParentCache.Count; i++)
+                        {
+                            if (string.Equals(cfg.UsbParentCache[i].ParentId, parentId, StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (cfg.UsbParentCache[i].Letters != null)
+                                    cachedLetters = new List<string>(cfg.UsbParentCache[i].Letters);
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Guid usbGuid = GUID_DEVCLASS_USB;
+            IntPtr hdev = SetupDiGetClassDevsW(ref usbGuid, null, IntPtr.Zero, DIGCF_PRESENT);
+            if (hdev == IntPtr.Zero || hdev == new IntPtr(-1)) return false;
+            try
+            {
+                uint idx = 0;
+                while (true)
+                {
+                    SP_DEVINFO_DATA devinfo = new SP_DEVINFO_DATA { cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA)) };
+                    if (!SetupDiEnumDeviceInfo(hdev, idx++, ref devinfo)) break;
+                    StringBuilder idBuf = new StringBuilder(512);
+                    if (CM_Get_Device_IDW(devinfo.DevInst, idBuf, idBuf.Capacity, 0) == 0
+                        && string.Equals(idBuf.ToString().Trim(), parentId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string friendly = SetupDiPropStr(hdev, ref devinfo, SPDRP_FRIENDLYNAME);
+                        if (string.IsNullOrEmpty(friendly)) friendly = SetupDiPropStr(hdev, ref devinfo, SPDRP_DEVICEDESC);
+                        return friendly.IndexOf("Mass Storage", StringComparison.OrdinalIgnoreCase) >= 0;
+                    }
+                }
+            }
+            finally
+            {
+                SetupDiDestroyDeviceInfoList(hdev);
+            }
+            return false;
+        }
+
         private static string FindTargetParentId(AppConfig cfg, string hint)
         {
-            List<RawEjectedNode> ejected = QueryEjectedUsbNodesRaw(cfg);
+            List<UsbDiskDto> ejected = EnumerateEjectedUsbParents(cfg, null);
             HashSet<string> ejectedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < ejected.Count; i++) ejectedIds.Add(ejected[i].ParentId);
 
@@ -1226,19 +1589,29 @@ namespace YxPcButler
                 lock (cfg)
                 {
                     List<UsbParentCacheItem> cache = cfg.UsbParentCache ?? new List<UsbParentCacheItem>();
-                    if (!string.IsNullOrEmpty(hint))
+                    string letter = ParseDriveLetter(hint);
+                    if (!string.IsNullOrEmpty(letter))
                     {
                         for (int i = 0; i < cache.Count; i++)
                         {
                             UsbParentCacheItem c = cache[i];
                             if (c == null || string.IsNullOrEmpty(c.ParentId)) continue;
-                            if (c.Letters != null && c.Letters.Exists(l => hint.IndexOf(l, StringComparison.OrdinalIgnoreCase) >= 0))
+                            if (c.Letters != null && c.Letters.Exists(l => string.Equals(l, letter, StringComparison.OrdinalIgnoreCase)))
                             {
                                 if (ejectedIds.Contains(c.ParentId) || cache.Count == 1) return c.ParentId;
                             }
                         }
                     }
                     if (ejected.Count == 1) return ejected[0].ParentId;
+                    if (!string.IsNullOrEmpty(hint))
+                    {
+                        for (int i = 0; i < cache.Count; i++)
+                        {
+                            UsbParentCacheItem c = cache[i];
+                            if (c != null && !string.IsNullOrEmpty(c.Model) && hint.IndexOf(c.Model, StringComparison.OrdinalIgnoreCase) >= 0 && ejectedIds.Contains(c.ParentId))
+                                return c.ParentId;
+                        }
+                    }
                     if (ejected.Count == 0 && cache.Count > 0) return cache[0].ParentId;
                 }
             }
@@ -1247,6 +1620,7 @@ namespace YxPcButler
 
         public static UsbOpResultDto AdminResetRestore(AppConfig cfg, string parentId, List<string> cachedLetters, string modelHint)
         {
+            Stopwatch sw = Stopwatch.StartNew();
             UsbOpResultDto res = new UsbOpResultDto();
             string targetPid = (parentId ?? "").Trim();
             if (string.IsNullOrEmpty(targetPid)) targetPid = FindTargetParentId(cfg, modelHint);
@@ -1258,53 +1632,21 @@ namespace YxPcButler
                 return res;
             }
 
-            // Secondary safety guard: must be in cached storage bridge list OR report 'Mass Storage'
-            bool inCache = false;
-            if (cfg != null)
+            List<string> fromCacheLetters;
+            if (!VerifyUsbStorageParent(cfg, targetPid, out fromCacheLetters))
             {
-                lock (cfg)
-                {
-                    if (cfg.UsbParentCache != null)
-                    {
-                        for (int i = 0; i < cfg.UsbParentCache.Count; i++)
-                        {
-                            if (string.Equals(cfg.UsbParentCache[i].ParentId, targetPid, StringComparison.OrdinalIgnoreCase))
-                            {
-                                inCache = true;
-                                if ((cachedLetters == null || cachedLetters.Count == 0) && cfg.UsbParentCache[i].Letters != null)
-                                    cachedLetters = new List<string>(cfg.UsbParentCache[i].Letters);
-                                break;
-                            }
-                        }
-                    }
-                }
+                res.Ok = false;
+                res.Message = string.Format("目标节点 {0} 不是 USB 大容量存储设备，已拒绝禁用/启用操作。", targetPid);
+                return res;
             }
+            if ((cachedLetters == null || cachedLetters.Count == 0) && fromCacheLetters != null)
+                cachedLetters = fromCacheLetters;
 
-            if (!inCache)
-            {
-                string devName = "";
-                try
-                {
-                    using (ManagementObjectSearcher s = new ManagementObjectSearcher(
-                        @"root\CIMV2",
-                        "SELECT Name FROM Win32_PnPEntity WHERE DeviceID = '" + targetPid.Replace(@"\", @"\\").Replace("'", @"\'") + "'"))
-                    {
-                        foreach (ManagementObject o in s.Get()) devName = Convert.ToString(o["Name"]) ?? "";
-                    }
-                }
-                catch { }
-                if (devName.IndexOf("Mass Storage", StringComparison.OrdinalIgnoreCase) < 0)
-                {
-                    res.Ok = false;
-                    res.Message = string.Format("目标节点 {0} 不是 USB 大容量存储设备，已拒绝禁用/启用操作。", targetPid);
-                    return res;
-                }
-            }
-
-            res.Logs.Add("开始快速重置 USB 桥接父节点：" + targetPid);
+            res.Logs.Add("开始高速 CfgMgr32 重置 USB 父节点：" + targetPid);
 
             uint devInst = 0, st0 = 0, prob0 = 0;
-            int locRc = CM_Locate_DevNodeW(out devInst, targetPid, CM_LOCATE_DEVNODE_PHANTOM);
+            int locRc = CM_Locate_DevNodeW(out devInst, targetPid, CM_LOCATE_DEVNODE_NORMAL);
+            if (locRc != 0) locRc = CM_Locate_DevNodeW(out devInst, targetPid, CM_LOCATE_DEVNODE_PHANTOM);
             if (locRc == 0) CM_Get_DevNode_Status(out st0, out prob0, devInst, 0);
             res.Logs.Add(string.Format("BEFORE loc={0} prob={1}", locRc, prob0));
 
@@ -1313,8 +1655,11 @@ namespace YxPcButler
                 int rcPnp;
                 RunPnputil("/restart-device \"" + targetPid + "\"", out rcPnp);
                 res.Logs.Add("PNPUTIL_RESTART exit=" + rcPnp);
-                Thread.Sleep(800);
-                CM_Locate_DevNodeW(out devInst, targetPid, CM_LOCATE_DEVNODE_PHANTOM);
+                for (int p = 0; p < 12; p++)
+                {
+                    Thread.Sleep(150);
+                    if (CM_Get_DevNode_Status(out st0, out prob0, devInst, 0) == 0 && prob0 == 0) break;
+                }
             }
 
             int disRc = devInst != 0 ? CM_Disable_DevNode(devInst, 0) : -1;
@@ -1322,50 +1667,66 @@ namespace YxPcButler
             {
                 int rcPnp;
                 RunPnputil("/restart-device \"" + targetPid + "\"", out rcPnp);
-                Thread.Sleep(600);
+                Thread.Sleep(350);
                 if (CM_Locate_DevNodeW(out devInst, targetPid, CM_LOCATE_DEVNODE_PHANTOM) == 0)
                     disRc = CM_Disable_DevNode(devInst, 0);
             }
             res.Logs.Add("CM_Disable rc=" + disRc);
 
-            Thread.Sleep(700);
+            for (int p = 0; p < 10; p++)
+            {
+                Thread.Sleep(100);
+                uint stTmp, prTmp;
+                if (CM_Get_DevNode_Status(out stTmp, out prTmp, devInst, 0) == 0 && prTmp == CM_PROB_DISABLED) break;
+            }
+
             int enRc = devInst != 0 ? CM_Enable_DevNode(devInst, 0) : -1;
             if (enRc != 0)
             {
-                Thread.Sleep(600);
+                Thread.Sleep(300);
                 if (CM_Locate_DevNodeW(out devInst, targetPid, CM_LOCATE_DEVNODE_PHANTOM) == 0)
                     enRc = CM_Enable_DevNode(devInst, 0);
             }
             res.Logs.Add("CM_Enable rc=" + enRc);
 
-            if (enRc != 0 || prob0 != 0)
-            {
-                uint rootInst;
-                if (CM_Locate_DevNodeW(out rootInst, null, 0) == 0) CM_Reenumerate_DevNode(rootInst, 0);
-                int rcScan;
-                RunPnputil("/scan-devices", out rcScan);
-                res.Logs.Add("SCAN_DEVICES exit=" + rcScan);
-            }
-
             uint finalProb = 999;
-            for (int p = 0; p < 10; p++)
+            for (int p = 0; p < 20; p++)
             {
-                Thread.Sleep(300);
-                uint dnNow, stNow, prNow;
-                if (CM_Locate_DevNodeW(out dnNow, targetPid, CM_LOCATE_DEVNODE_NORMAL) == 0
-                    && CM_Get_DevNode_Status(out stNow, out prNow, dnNow, 0) == 0)
+                Thread.Sleep(120);
+                uint stNow, prNow;
+                if (CM_Get_DevNode_Status(out stNow, out prNow, devInst, 0) == 0)
                 {
                     finalProb = prNow;
                     if (finalProb == 0) break;
                 }
             }
+
+            if (finalProb != 0)
+            {
+                uint parDn;
+                if (CM_Get_Parent(out parDn, devInst, 0) == 0) CM_Reenumerate_DevNode(parDn, 0);
+                else
+                {
+                    int rcScan;
+                    RunPnputil("/scan-devices", out rcScan);
+                }
+                for (int p = 0; p < 12; p++)
+                {
+                    Thread.Sleep(150);
+                    uint stNow, prNow;
+                    if (CM_Get_DevNode_Status(out stNow, out prNow, devInst, 0) == 0)
+                    {
+                        finalProb = prNow;
+                        if (finalProb == 0) break;
+                    }
+                }
+            }
             res.Logs.Add("FINAL prob=" + finalProb);
 
-            if (enRc == 0 || finalProb == 0)
+            if (enRc == 0 && finalProb == 0)
             {
-                for (int attempt = 0; attempt < 8; attempt++)
+                for (int attempt = 0; attempt < 30; attempt++)
                 {
-                    Thread.Sleep(500);
                     List<UsbDiskDto> now = EnumerateUsbDisks(cfg);
                     UsbDiskDto match = null;
                     for (int i = 0; i < now.Count; i++)
@@ -1381,14 +1742,20 @@ namespace YxPcButler
                         for (int k = 0; k < onRes.Logs.Count; k++) res.Logs.Add(onRes.Logs[k]);
                         if (onRes.Ok)
                         {
+                            sw.Stop();
+                            res.CostMs = (int)sw.ElapsedMilliseconds;
                             res.Ok = true;
-                            res.Message = string.Format("USB 桥接重置恢复成功！{0}（{1}）已免拔线重新初始化并上线。", match.Model, match.DisplayLetters);
+                            res.Message = string.Format("USB 桥接重置恢复成功！（总耗时 {0}ms）{1}（{2}）已免拔线重新初始化并上线。",
+                                res.CostMs, match.Model, match.DisplayLetters);
                             return res;
                         }
                     }
+                    Thread.Sleep(150);
                 }
             }
 
+            sw.Stop();
+            res.CostMs = (int)sw.ElapsedMilliseconds;
             res.Ok = false;
             res.Message = "已尝试禁用再启用 USB 父节点，但尚未确认卷上线，请再点一次「重置USB桥」或重插一次 USB 线。";
             return res;
@@ -1418,9 +1785,147 @@ namespace YxPcButler
             return AdminResetRestore(cfg, parentId, null, "");
         }
 
+        // ---------------- Explorer Drive Right-Click Context Menu ----------------
+        public static void GetContextMenuStatus(out bool registered, out bool matchesCurrent, out string registeredCmd)
+        {
+            registered = false;
+            matchesCurrent = false;
+            registeredCmd = "";
+            try
+            {
+                string exePath = Process.GetCurrentProcess().MainModule.FileName;
+                string expected = string.Format("\"{0}\" --usb-eject \"%1\"", exePath);
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Drive\shell\USBSpinDown\command", false))
+                {
+                    if (k != null)
+                    {
+                        registeredCmd = Convert.ToString(k.GetValue("", "")) ?? "";
+                        registered = !string.IsNullOrEmpty(registeredCmd);
+                        matchesCurrent = string.Equals(registeredCmd.Trim(), expected.Trim(), StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static bool InstallContextMenu(out string msg)
+        {
+            try
+            {
+                string exePath = Process.GetCurrentProcess().MainModule.FileName;
+                string[] keys = new[] { "USBSpinDown", "USBSpinDownRestore" };
+                string[] labels = new[] { "弹出并停转此盘", "恢复并挂载此盘" };
+                string[] flags = new[] { "--usb-eject", "--usb-restore" };
+
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    string basePath = @"Software\Classes\Drive\shell\" + keys[i];
+                    using (RegistryKey k = Registry.CurrentUser.CreateSubKey(basePath))
+                    {
+                        k.SetValue("", labels[i], RegistryValueKind.String);
+                        k.SetValue("Icon", exePath + ",0", RegistryValueKind.String);
+                    }
+                    using (RegistryKey ck = Registry.CurrentUser.CreateSubKey(basePath + @"\command"))
+                    {
+                        ck.SetValue("", string.Format("\"{0}\" {1} \"%1\"", exePath, flags[i]), RegistryValueKind.String);
+                    }
+                }
+                msg = "已为「此电脑」右键盘符绑定「弹出并停转此盘」与「恢复并挂载此盘」";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                msg = "写入右键菜单失败：" + ex.Message;
+                return false;
+            }
+        }
+
+        public static bool UninstallContextMenu(out string msg)
+        {
+            try
+            {
+                string[] keys = new[] { "USBSpinDown", "USBSpinDownRestore" };
+                for (int i = 0; i < keys.Length; i++)
+                {
+                    try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\Drive\shell\" + keys[i], false); }
+                    catch { }
+                }
+                msg = "已移除「此电脑」盘符右键停转/恢复菜单";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                msg = "移除右键菜单失败：" + ex.Message;
+                return false;
+            }
+        }
+
+        public static void ShowQuickUsbPopup(string title, string text, bool ok)
+        {
+            try
+            {
+                Application.EnableVisualStyles();
+                Form frm = new Form
+                {
+                    FormBorderStyle = FormBorderStyle.None,
+                    StartPosition = FormStartPosition.Manual,
+                    ShowInTaskbar = false,
+                    TopMost = true,
+                    BackColor = Color.FromArgb(248, 250, 252),
+                    Width = 430,
+                    Height = 165,
+                };
+                Panel bar = new Panel { Dock = DockStyle.Top, Height = 4, BackColor = ok ? Color.FromArgb(13, 122, 62) : Color.FromArgb(201, 71, 18) };
+                Label lblT = new Label
+                {
+                    Text = title,
+                    Font = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold),
+                    ForeColor = Color.FromArgb(24, 26, 31),
+                    Location = new Point(16, 14),
+                    AutoSize = true,
+                };
+                Label lblB = new Label
+                {
+                    Text = text,
+                    Font = new Font("Microsoft YaHei UI", 9.2f),
+                    ForeColor = Color.FromArgb(71, 85, 105),
+                    Location = new Point(16, 44),
+                    Size = new Size(398, 72),
+                };
+                Button btn = new Button
+                {
+                    Text = "确定",
+                    Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
+                    BackColor = Color.FromArgb(37, 99, 235),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat,
+                    Size = new Size(76, 28),
+                    Location = new Point(338, 124),
+                };
+                btn.FlatAppearance.BorderSize = 0;
+                btn.Click += (s, e) => frm.Close();
+                frm.Controls.Add(btn);
+                frm.Controls.Add(lblB);
+                frm.Controls.Add(lblT);
+                frm.Controls.Add(bar);
+
+                Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+                frm.Location = new Point(wa.Right - frm.Width - 20, wa.Bottom - frm.Height - 20);
+                System.Windows.Forms.Timer tm = new System.Windows.Forms.Timer { Interval = 7500 };
+                tm.Tick += (s, e) => { tm.Stop(); frm.Close(); };
+                tm.Start();
+                Application.Run(frm);
+            }
+            catch
+            {
+                MessageBox.Show(text, title, MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
+        }
+
         // ---------------- System Tray Eject Linkage Monitor ----------------
         public static event Action<string> MonitorLog;
         private static readonly object _monLock = new object();
+        private static AppConfig _monCfg;
         private static Mutex _monMutex;
         private static bool _monOwnedMutex;
         private static Thread _monThread;
@@ -1486,13 +1991,19 @@ namespace YxPcButler
                             m.Result = new IntPtr(1);
                             return;
                         }
-                        if (wp == DBT_DEVICEQUERYREMOVEFAILED)
+                        if (wp == DBT_DEVICEARRIVAL)
                         {
+                            ClearHiddenLettersFromEvent(m.LParam, true);
+                        }
+                        else if (wp == DBT_DEVICEQUERYREMOVEFAILED)
+                        {
+                            ClearHiddenLettersFromEvent(m.LParam, false);
                             EmitMonitorLog("[系统弹出联动] 系统弹出因其他占用被取消（可点一次恢复挂载重新上线）。");
                         }
                         else if (wp == DBT_DEVICEREMOVECOMPLETE)
                         {
-                            EmitMonitorLog("[系统弹出联动] USB 存储卷已安全从系统移除，现可直接拔线或用「重置USB桥」免拔线重连。");
+                            ClearHiddenLettersFromEvent(m.LParam, false);
+                            EmitMonitorLog("[系统弹出联动] USB 存储卷已安全从系统移除，拔线或重插均会自动保持盘符可见。");
                         }
                     }
                     else if (m.Msg == 0x0010)
@@ -1504,6 +2015,32 @@ namespace YxPcButler
                 }
                 catch { }
                 base.WndProc(ref m);
+            }
+        }
+
+        private static void ClearHiddenLettersFromEvent(IntPtr lParam, bool arrival)
+        {
+            if (lParam == IntPtr.Zero) return;
+            AppConfig cfg = _monCfg;
+            if (cfg == null) return;
+            uint devType = (uint)Marshal.ReadInt32(lParam, 4);
+            if (devType != DBT_DEVTYP_VOLUME) return;
+
+            uint unitMask = (uint)Marshal.ReadInt32(lParam, 12);
+            List<string> unhide = new List<string>();
+            int ourMask;
+            lock (cfg) { ourMask = cfg.UsbNoDrivesOurMask; }
+            for (int bit = 0; bit < 26; bit++)
+            {
+                if (((unitMask >> bit) & 1u) == 0u) continue;
+                if ((ourMask & (1 << bit)) != 0)
+                    unhide.Add(((char)('A' + bit)).ToString());
+            }
+            if (unhide.Count > 0)
+            {
+                SetDriveLettersHidden(cfg, unhide, false);
+                if (arrival)
+                    EmitMonitorLog("检测到设备重新接入 -> 已自动恢复盘符显示：" + string.Join("、", unhide.ToArray()));
             }
         }
 
@@ -1571,17 +2108,20 @@ namespace YxPcButler
                 for (int i = 0; i < 5; i++)
                 {
                     if (Fsctl(h, FSCTL_LOCK_VOLUME, out dummyErr)) { lockOk = true; break; }
-                    Thread.Sleep(120);
+                    Thread.Sleep(100);
                 }
                 for (int i = 0; i < 2; i++)
                 {
                     if (Fsctl(h, FSCTL_DISMOUNT_VOLUME, out dummyErr)) { dismountOk = true; break; }
                     Thread.Sleep(120);
                 }
-                bool s1 = SendAtaStandbyImmediate(h);
-                Thread.Sleep(150);
-                bool s2 = SendAtaStandbyImmediate(h);
-                standbyOk = s1 || s2;
+                bool st = SendAtaStandbyImmediate(h);
+                if (!st)
+                {
+                    Thread.Sleep(150);
+                    st = SendAtaStandbyImmediate(h);
+                }
+                standbyOk = st;
             }
 
             if (diskNum >= 0)
@@ -1600,10 +2140,11 @@ namespace YxPcButler
                 standbyOk ? "成功" : "已下发");
         }
 
-        public static string StartEjectMonitor()
+        public static string StartEjectMonitor(AppConfig cfg = null)
         {
             lock (_monLock)
             {
+                if (cfg != null) _monCfg = cfg;
                 if (_monRunning) return "系统托盘弹出联动监听已在运行中";
                 bool created;
                 try

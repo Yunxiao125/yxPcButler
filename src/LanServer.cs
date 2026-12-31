@@ -499,7 +499,7 @@ namespace YxPcButler
                         {
                             { "ok", true },
                             { "app", "yxPcButler" },
-                            { "version", "1.2.12" },
+                            { "version", "1.2.14" },
                             { "hostname", Environment.MachineName },
                             { "port", Port },
                         });
@@ -549,7 +549,7 @@ namespace YxPcButler
                         { "ok", true },
                         { "token", tok },
                         { "hostname", Environment.MachineName },
-                        { "version", "1.2.12" },
+                        { "version", "1.2.14" },
                     });
                     return;
                 }
@@ -833,13 +833,20 @@ namespace YxPcButler
             }
             if (method == "GET" && path == "/api/usb/disks")
             {
-                List<UsbDiskDto> disks = UsbDiskManager.EnumerateAllUsbEntries(_cfg);
+                double elapsedMs;
+                List<UsbDiskDto> disks = UsbDiskManager.EnumerateAllUsbEntries(_cfg, out elapsedMs);
+                bool ctxReg, ctxMatch;
+                string ctxCmd;
+                UsbDiskManager.GetContextMenuStatus(out ctxReg, out ctxMatch, out ctxCmd);
                 SendJson(stream, "200 OK", new Dictionary<string, object>
                 {
                     { "ok", true },
                     { "disks", disks },
+                    { "elapsedMs", elapsedMs },
                     { "watchSystemEject", _cfg.UsbWatchSystemEject },
                     { "monitorRunning", UsbDiskManager.IsEjectMonitorRunning },
+                    { "contextMenuRegistered", ctxReg },
+                    { "contextMenuMatches", ctxMatch },
                 });
                 return;
             }
@@ -868,9 +875,18 @@ namespace YxPcButler
                 bool en = GetBool(body, "enabled", true);
                 lock (_cfg) { _cfg.UsbWatchSystemEject = en; ConfigStore.Save(_cfg); }
                 string msg;
-                if (en) msg = UsbDiskManager.StartEjectMonitor();
+                if (en) msg = UsbDiskManager.StartEjectMonitor(_cfg);
                 else { UsbDiskManager.StopEjectMonitor(); msg = "已关闭系统托盘弹出联动停转监听"; }
                 SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", true }, { "watchSystemEject", en }, { "message", msg } });
+                return;
+            }
+            if (method == "POST" && path == "/api/usb/context-menu")
+            {
+                Dictionary<string, object> body = ReadJsonBody(stream, bodyPrefix, contentLen);
+                bool en = GetBool(body, "enabled", true);
+                string msg;
+                bool ok = en ? UsbDiskManager.InstallContextMenu(out msg) : UsbDiskManager.UninstallContextMenu(out msg);
+                SendJson(stream, "200 OK", new Dictionary<string, object> { { "ok", ok }, { "message", msg } });
                 return;
             }
             if (method == "POST" && path == "/api/junk/scan")

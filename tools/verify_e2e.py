@@ -130,8 +130,8 @@ def main():
     # Ping
     c, b, _ = http_req(base + "/api/ping")
     pj = json.loads(b)
-    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.12", f"Bad ping: {pj}"
-    print("[OK] /api/ping v1.2.12 OK")
+    assert c == 200 and pj["ok"] is True and pj["version"] == "1.2.14", f"Bad ping: {pj}"
+    print("[OK] /api/ping v1.2.14 OK")
 
     # Auth enforcement
     c, _, _ = http_req(base + "/api/telemetry")
@@ -213,10 +213,11 @@ def main():
     assert c == 200 and json.loads(b)["ok"] is True, f"dns_flush failed: {b}"
     c, b, _ = http_req(base + "/api/usb/disks", headers=auth_hdr)
     ur = json.loads(b)
-    assert c == 200 and ur["ok"] is True and isinstance(ur["disks"], list) and "watchSystemEject" in ur, f"USB disks endpoint failed: {b}"
+    assert c == 200 and ur["ok"] is True and isinstance(ur["disks"], list) and "watchSystemEject" in ur and "elapsedMs" in ur, f"USB disks endpoint failed: {b}"
     for ud in ur["disks"]:
         assert "C" not in (ud.get("Letters") or []), f"System drive C: must never be in USB disks! {ud}"
-    print(f"[OK] USB Disk Assistant endpoint: {len(ur['disks'])} USB entry(ies), watchSystemEject={ur['watchSystemEject']}, monitorRunning={ur.get('monitorRunning')} (C: excluded)")
+    assert "G" in [str(x).upper() for x in (ur["disks"][0].get("Letters") or [])] if ur["disks"] else True
+    print(f"[OK] USB Disk Assistant endpoint: {len(ur['disks'])} USB entry(ies) in {ur['elapsedMs']}ms, watchSystemEject={ur['watchSystemEject']}, monitorRunning={ur.get('monitorRunning')} (C: excluded)")
     # Verify built-in full-screen AVI/MJPG recorder (start -> 1.3s -> stop -> validate header -> cleanup)
     import time
     vid_dir = os.path.join(os.path.expanduser("~"), "Videos", "yxPcButler")
